@@ -1,6 +1,6 @@
 # llm-org-cost-monitor
 
-Local Python 3.12 CLI for checking organization-level costs across OpenAI and Anthropic organizations. It supports more than one organization per provider. It can also show the balance of an OpenRouter account and an xAI team, and Gemini and Perplexity balances that you record by hand.
+Local Python 3.12 CLI for checking organization-level costs across OpenAI, Anthropic, and Together AI organizations. It supports more than one organization per provider. It can also show the balance of an OpenRouter account and an xAI team, and Gemini and Perplexity balances that you record by hand.
 
 The primary installed command is `llm-org-cost-monitor`. The shorter `llm-org-cost` command is also provided as a compatibility alias. The project name includes `org` because it reads provider organization cost reports rather than estimating individual request or model costs.
 
@@ -159,9 +159,9 @@ llm-org-cost-monitor balance set perplexity 52.74 --note "billing page"
 
 Without the balance, record each paid invoice with `balance add` and the spending with a negative `balance adjust`, after a `balance set` for the starting balance. `PERPLEXITY_ACCOUNT_LABEL` is optional.
 
-### OpenAI and Anthropic
+### OpenAI, Anthropic, and Together AI
 
-Neither OpenAI nor Anthropic exposes prepaid credit balance via API, so the CLI keeps a locally maintained ledger that you update when you buy credits. The `balance` commands never require API keys except `balance show`, which fetches spend.
+These providers do not expose the prepaid credit balance via API, so the CLI keeps a locally maintained ledger that you update when you buy credits. The `balance` commands never require API keys except `balance show`, which fetches spend.
 
 ```bash
 llm-org-cost-monitor balance set openai 120.00 --date 2026-07-01 --note "after top-up"
@@ -272,6 +272,13 @@ Anthropic uses `GET /v1/organizations/cost_report` with RFC3339 UTC timestamps, 
 
 Anthropic reports finalized days only. It discards the in-progress day from a requested range, and if that leaves nothing it returns `400 Invalid date range: ending date must be after starting date` even when the end is after the start. The tool therefore clamps the Anthropic range end to the current **UTC** date and skips the request entirely when no complete day remains, reporting a warning instead of an error. Completeness is judged at UTC midnight because the bucket boundaries are UTC-aligned; using the machine's local date would drop an already finalized day west of UTC and still trigger the 400 east of it. This affects any range starting today, including `--period mtd` on the first of a month and `balance show` with an anchor recorded today.
 
+Together AI uses `GET /v1/org/billing/usage` with `granularity=day`, one request per month, and pagination via `next_cursor`. It needs an organization key (`tgo_v1_...`) in `TOGETHER_ADMIN_KEY`; the provider is optional, so a missing key is not reported.
+
+- It reports finished UTC days only.
+- An organization key cannot read project names, so `project` and `project-workspace` show project IDs.
+- On 2026-12-27 it returned data back to 2025-12 and a `400` for older months. Record a new `balance set` at least once a year.
+- The balance estimate subtracts all reported costs, including usage paid by free credit. Enter the full credit balance with `balance set`.
+
 OpenAI does return intraday data, so the clamp is applied only to Anthropic rather than to the shared date range.
 
 The tool best-effort maps OpenAI project IDs and Anthropic workspace IDs to names. If mapping fails, it keeps IDs and prints a warning without exposing secrets.
@@ -282,6 +289,7 @@ Official references:
 - OpenAI admin API auth: https://developers.openai.com/api/docs/guides/admin-apis
 - Anthropic Usage and Cost API: https://platform.claude.com/docs/en/manage-claude/usage-cost-api
 - Anthropic Admin API: https://platform.claude.com/docs/en/api/admin
+- Together AI organization billing usage: https://docs.together.ai/reference/org-billing-usage
 
 ## Security
 

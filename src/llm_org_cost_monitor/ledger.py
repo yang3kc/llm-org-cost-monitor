@@ -9,9 +9,9 @@ from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
-from .models import MANUAL_PROVIDERS, BalanceRow, CostRecord, LedgerProvider
+from .models import BalanceRow, CostRecord, LedgerProvider
 
 LEDGER_VERSION = 3
 SUPPORTED_LEDGER_VERSIONS = (1, 2, 3)
@@ -316,7 +316,7 @@ def _parse_entry(path: Path, index: int, item: Any) -> LedgerEntry:
     if not isinstance(item, dict):
         fail("must be a JSON object")
     provider = item.get("provider")
-    if provider not in ("openai", "anthropic", *MANUAL_PROVIDERS):
+    if provider not in get_args(LedgerProvider):
         fail(f"invalid provider {provider!r}")
     entry_type = item.get("type")
     if entry_type not in ("set", "add", "adjust"):

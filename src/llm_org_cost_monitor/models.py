@@ -5,8 +5,8 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Literal
 
-ProviderName = Literal["openai", "anthropic"]
-LedgerProvider = Literal["openai", "anthropic", "gemini", "perplexity"]
+ProviderName = Literal["openai", "anthropic", "together"]
+LedgerProvider = Literal["openai", "anthropic", "together", "gemini", "perplexity"]
 # These have no balance or cost API that we can use; their balance is recorded by hand.
 MANUAL_PROVIDERS: tuple[LedgerProvider, ...] = ("gemini", "perplexity")
 BalanceOnlyProvider = Literal["openrouter", "xai"]  # report their balance, but are not cost providers
@@ -57,9 +57,9 @@ class CostRecord:
         raise ValueError(f"Unsupported group: {group_by}")
 
     def project_or_workspace_name(self) -> str:
-        if self.provider == "openai":
-            return self.project_name or self.project_id or "Unattributed"
-        return self.workspace_name or self.workspace_id or "Default/Unattributed"
+        if self.provider == "anthropic":
+            return self.workspace_name or self.workspace_id or "Default/Unattributed"
+        return self.project_name or self.project_id or "Unattributed"
 
 
 @dataclass(frozen=True)

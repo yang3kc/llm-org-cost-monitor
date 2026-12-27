@@ -10,10 +10,12 @@ from .models import LedgerProvider, ProviderName
 
 DEFAULT_LEDGER_PATH = Path.home() / ".config" / "llm-org-cost-monitor" / "ledger.json"
 
-COST_PROVIDERS: tuple[ProviderName, ...] = ("openai", "anthropic")
+COST_PROVIDERS: tuple[ProviderName, ...] = ("openai", "anthropic", "together")
+OPTIONAL_PROVIDERS: tuple[ProviderName, ...] = ("together",)  # a missing key is not reported
 PROVIDER_TITLES: dict[LedgerProvider, str] = {
     "openai": "OpenAI",
     "anthropic": "Anthropic",
+    "together": "Together AI",
     "gemini": "Gemini",
     "perplexity": "Perplexity",
 }
@@ -48,7 +50,9 @@ def load_settings() -> Settings:
     load_dotenv()
     accounts: list[Account] = []
     for provider in COST_PROVIDERS:
-        accounts.append(load_account(provider, None))
+        first = load_account(provider, None)
+        if first.admin_key or provider not in OPTIONAL_PROVIDERS:
+            accounts.append(first)
         prefix = _env_name(provider, "ADMIN_KEY", None) + "_"
         names = {key.removeprefix(prefix).lower() for key, value in os.environ.items() if key.startswith(prefix) and value}
         accounts.extend(load_account(provider, name) for name in sorted(names - {""}))

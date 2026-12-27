@@ -38,19 +38,22 @@ from .providers import (
     OpenAICostClient,
     OpenRouterClient,
     ProviderAPIError,
+    TogetherCostClient,
     XAIClient,
 )
 
-app = typer.Typer(help="Check OpenAI and Anthropic organization costs.")
+app = typer.Typer(help="Check OpenAI, Anthropic, and Together AI organization costs.")
 balance_app = typer.Typer(help="Track prepaid credit balances with a local ledger.")
 app.add_typer(balance_app, name="balance")
 err_console = Console(stderr=True)
 
 OutputFormat = Literal["table", "json", "csv"]
 PeriodOption = Literal["mtd", "last-7d", "last-30d"]
-ProviderOption = Literal["all", "openai", "anthropic"]
-LedgerProviderOption = Literal["all", "openai", "anthropic", "gemini", "perplexity"]
-BalanceProviderOption = Literal["all", "openai", "anthropic", "gemini", "perplexity", "openrouter", "xai"]
+ProviderOption = Literal["all", "openai", "anthropic", "together"]
+LedgerProviderOption = Literal["all", "openai", "anthropic", "together", "gemini", "perplexity"]
+BalanceProviderOption = Literal[
+    "all", "openai", "anthropic", "together", "gemini", "perplexity", "openrouter", "xai"
+]
 AccountOption = Annotated[
     str | None,
     typer.Option(
@@ -82,9 +85,10 @@ def summary(
 
     zero_spend_accounts = []
 
-    for account in settings.accounts:
-        if provider != "all" and provider != account.provider:
-            continue
+    accounts = [account for account in settings.accounts if provider in ("all", account.provider)]
+    if not accounts:  # a provider that is optional, but was asked for
+        accounts = [load_account(provider, None)]
+    for account in accounts:
         try:
             account_records, account_warnings = _build_client(account).fetch_costs(date_range)
             records.extend(account_records)
@@ -272,8 +276,7 @@ def balance_show(
     # Include accounts that are in the ledger but have no key, so that they are reported.
     # Accounts with a balance recorded by hand never have a key.
     configured = {(account.provider, account.name) for account in settings.accounts}
-    ledger_only = {(entry.provider, entry.account) for entry in entries if entry.account or entry.provider in MANUAL_PROVIDERS}
-    ledger_only -= configured
+    ledger_only = {(entry.provider, entry.account) for entry in entries} - configured
     accounts = [*settings.accounts, *(load_account(*key) for key in sorted(ledger_only, key=lambda key: (key[0], key[1] or "")))]
 
     for account in accounts:
@@ -349,11 +352,14 @@ def _balance_only_providers(
     ]
 
 
-def _build_client(account: Account) -> OpenAICostClient | AnthropicCostClient:
+def _build_client(account: Account) -> OpenAICostClient | AnthropicCostClient | TogetherCostClient:
     if account.name and not account.admin_key:
         raise MissingKeyError(f"{account.key_env} is not set")
-    client_type = OpenAICostClient if account.provider == "openai" else AnthropicCostClient
-    return client_type(account.admin_key, account.label)
+    if account.provider == "openai":
+        return OpenAICostClient(account.admin_key, account.label)
+    if account.provider == "together":
+        return TogetherCostClient(account.admin_key, account.label)
+    return AnthropicCostClient(account.admin_key, account.label)
 
 
 def _record_ledger_entry(

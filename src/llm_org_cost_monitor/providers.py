@@ -233,6 +233,69 @@ class AnthropicCostClient:
                 raise ProviderAPIError("anthropic", 599, "pagination exceeded 100 pages")
 
 
+class TogetherCostClient:
+    base_url = "https://api.together.ai/v1/org/billing/usage"
+
+    def __init__(self, admin_key: str | None, label: str = "Together AI", client: httpx.Client | None = None):
+        if not admin_key:
+            raise MissingKeyError("TOGETHER_ADMIN_KEY is not set")
+        self.label = label
+        self._client = client or httpx.Client(timeout=30)
+        self._headers = {"Authorization": f"Bearer {admin_key}", "User-Agent": USER_AGENT}
+
+    def fetch_costs(self, date_range: DateRange) -> tuple[list[CostRecord], list[str]]:
+        """Read the daily costs. The endpoint works per month and has finished UTC days only."""
+        records: list[CostRecord] = []
+        month = date_range.start.replace(day=1)
+        last_day = min(date_range.end_inclusive, _utc_today())
+        while month <= last_day:
+            for window in self._windows(month):
+                day = date.fromisoformat(window["date"])
+                if date_range.start <= day < date_range.end_exclusive:
+                    records.extend(self._record(day, item) for item in window.get("line_items") or [])
+            month = (month + timedelta(days=31)).replace(day=1)
+        return records, []
+
+    def doctor(self) -> ProviderStatus:
+        for _ in self._windows(_utc_today().replace(day=1)):
+            break
+        return ProviderStatus(provider="together", label=self.label, status="ok", metadata="billing usage readable")
+
+    def _record(self, day: date, item: dict[str, Any]) -> CostRecord:
+        if item.get("cost") is None:
+            raise ProviderAPIError("together", 422, "line item has no cost")
+        attributes = item.get("attributes") or {}
+        dimensions = item.get("pricing_dimensions") or {}
+        parts = (item.get("product_name"), dimensions.get("model_name"), dimensions.get("token_type"))
+        return CostRecord(
+            provider="together",
+            account_label=self.label,
+            date=day,
+            amount=_decimal_from_value(item["cost"]),
+            currency="USD",
+            project_id=attributes.get("project_id"),
+            api_key_id=attributes.get("api_key_id"),
+            line_item=" / ".join(part for part in parts if part) or None,
+            raw_amount=item["cost"],
+        )
+
+    def _windows(self, month: date):
+        params = {"month": month.strftime("%Y-%m"), "granularity": "day", "limit": 100}
+        for _ in range(100):
+            try:
+                response = self._client.get(self.base_url, headers=self._headers, params=params)
+            except httpx.HTTPError as exc:
+                raise ProviderAPIError("together", 599, f"request failed: {type(exc).__name__}") from exc
+            page = _checked_json("together", response)
+            if not isinstance(page.get("data"), list):
+                raise ProviderAPIError("together", 422, "response has no usage data")
+            yield from page["data"]
+            if not page.get("next_cursor"):
+                return
+            params["after"] = page["next_cursor"]
+        raise ProviderAPIError("together", 599, "pagination exceeded 100 pages")
+
+
 class OpenRouterClient:
     """Reads the account balance. OpenRouter reports it directly, so it needs no ledger."""
 
