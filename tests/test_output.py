@@ -110,9 +110,9 @@ def test_balance_csv_blank_cells_for_missing_values(capsys):
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == (
         "provider,label,anchor_date,anchor_amount,purchases_since,adjustments_since,"
-        "spend_since,estimated_balance,currency,as_of"
+        "spend_since,estimated_balance,currency,as_of,expired_since,next_expiry_date,next_expiry_amount"
     )
-    assert lines[1] == "openai,OpenAI Org,2026-07-01,100.00,20.00,0,,,USD,2026-07-25"
+    assert lines[1] == "openai,OpenAI Org,2026-07-01,100.00,20.00,0,,,USD,2026-07-25,,,"
 
 
 def test_balance_table_shows_negative_adjustment(monkeypatch):

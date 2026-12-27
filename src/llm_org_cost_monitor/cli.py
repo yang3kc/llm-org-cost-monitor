@@ -17,8 +17,8 @@ from .ledger import (
     append_entry,
     compute_balance_row,
     entries_for_account,
-    find_anchor,
     load_entries,
+    spend_start,
 )
 from .models import BalanceRow, GroupBy, ProviderStatus, summarize
 from .output import print_balance_csv, print_balance_json, print_balance_table, print_csv, print_json, print_table
@@ -148,9 +148,16 @@ def balance_add(
     date_: Annotated[str | None, typer.Option("--date", help="Purchase date, YYYY-MM-DD. Defaults to today.")] = None,
     note: Annotated[str | None, typer.Option(help="Optional note stored with the entry.")] = None,
     account: AccountOption = None,
+    expires: Annotated[
+        str | None, typer.Option(help="Day the unused credit expires, YYYY-MM-DD. With --monthly, the day it ends.")
+    ] = None,
+    monthly: Annotated[
+        bool,
+        typer.Option("--monthly", help="Credit renews every month; the unused part expires at each renewal."),
+    ] = False,
 ) -> None:
-    """Record a credit top-up made after the last balance snapshot."""
-    _record_ledger_entry("add", provider, amount, date_, note, account)
+    """Record a credit: a purchase, or a free credit such as a monthly plan credit."""
+    _record_ledger_entry("add", provider, amount, date_, note, account, expires, monthly)
 
 
 @balance_app.command("adjust")
@@ -194,6 +201,9 @@ def balance_log(
     table.add_column("Type")
     table.add_column("Amount", justify="right")
     table.add_column("Currency")
+    show_expires = any(entry.expires or entry.monthly for entry in selected)
+    if show_expires:
+        table.add_column("Expires")
     table.add_column("Note")
     for entry in sorted(selected, key=lambda entry: entry.date):
         table.add_row(
@@ -203,9 +213,17 @@ def balance_log(
             entry.type,
             str(entry.amount),
             entry.currency,
+            *([_expiry_text(entry)] if show_expires else []),
             entry.note or "",
         )
     Console().print(table)
+
+
+def _expiry_text(entry: LedgerEntry) -> str:
+    until = entry.expires.isoformat() if entry.expires else ""
+    if entry.monthly:
+        return f"monthly until {until}" if until else "monthly"
+    return until
 
 
 @balance_app.command("show")
@@ -237,12 +255,12 @@ def balance_show(
         account_entries = entries_for_account(entries, account.provider, account.name)
         if not account_entries:
             continue
-        anchor = find_anchor(account_entries, account.provider)
+        start = spend_start(account_entries, account.provider, today)
         spend_records = None
         account_warnings: list[str] = []
-        if anchor is not None:
+        if start is not None:
             try:
-                date_range = range_since(anchor.date, today)
+                date_range = range_since(start, today)
                 spend_records, account_warnings = _build_client(account).fetch_costs(date_range)
             except MissingKeyError as exc:
                 account_warnings = [str(exc)]
@@ -290,6 +308,8 @@ def _record_ledger_entry(
     date_str: str | None,
     note: str | None,
     account: str | None,
+    expires_str: str | None = None,
+    monthly: bool = False,
 ) -> None:
     try:
         value = Decimal(amount)
@@ -309,15 +329,12 @@ def _record_ledger_entry(
         if not ACCOUNT_NAME_PATTERN.fullmatch(account):
             raise typer.BadParameter(f"account may contain only letters, digits, and underscores, got {account!r}")
 
-    if date_str is None:
-        entry_date = date.today()
-    else:
-        try:
-            entry_date = date.fromisoformat(date_str)
-        except ValueError as exc:
-            raise typer.BadParameter(f"date must be YYYY-MM-DD, got {date_str!r}") from exc
+    entry_date = _parse_date("date", date_str) or date.today()
+    expires = _parse_date("expires", expires_str)
     if entry_date > date.today():
         raise typer.BadParameter(f"date {entry_date.isoformat()} is in the future")
+    if expires is not None and expires <= entry_date:
+        raise typer.BadParameter("--expires must be after the credit date")
 
     settings = load_settings()
     entry = LedgerEntry(
@@ -329,6 +346,8 @@ def _record_ledger_entry(
         note=note,
         created_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         account=account,
+        expires=expires,
+        monthly=monthly,
     )
     try:
         append_entry(settings.ledger_path, entry)
@@ -339,6 +358,15 @@ def _record_ledger_entry(
     label = {"set": "balance snapshot", "add": "top-up", "adjust": "adjustment"}[entry_type]
     target = f"{provider} ({account})" if account else provider
     typer.echo(f"Recorded {target} {label} {value} USD on {entry_date.isoformat()} in {settings.ledger_path}")
+
+
+def _parse_date(name: str, value: str | None) -> date | None:
+    if value is None:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise typer.BadParameter(f"{name} must be YYYY-MM-DD, got {value!r}") from exc
 
 
 def _resolve_date_range(period: PeriodOption | None, start: str | None, end: str | None) -> DateRange:

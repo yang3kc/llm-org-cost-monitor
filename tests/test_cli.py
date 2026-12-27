@@ -429,7 +429,7 @@ def test_balance_show_csv_header(monkeypatch, tmp_path):
     header = result.stdout.splitlines()[0]
     assert header == (
         "provider,label,anchor_date,anchor_amount,purchases_since,adjustments_since,"
-        "spend_since,estimated_balance,currency,as_of"
+        "spend_since,estimated_balance,currency,as_of,expired_since,next_expiry_date,next_expiry_amount"
     )
 
 

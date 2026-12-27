@@ -105,7 +105,7 @@ def test_failure_names_the_account_and_keeps_the_others(spend):
 
 def test_balances_are_separate_per_account(spend):
     assert runner.invoke(cli.app, ["balance", "set", "anthropic", "100", "--date", "2026-07-01"]).exit_code == 0
-    result = runner.invoke(cli.app, ["balance", "set", "anthropic", "50", "--date", "2026-07-02", "--account", "EDU"])
+    result = runner.invoke(cli.app, ["balance", "set", "anthropic", "50", "--date", "2026-07-01", "--account", "EDU"])
     assert result.exit_code == 0
     assert "anthropic (edu)" in result.stdout
 

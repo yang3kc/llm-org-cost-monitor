@@ -80,6 +80,9 @@ class BalanceRow:
     estimated_balance: Decimal | None
     currency: str
     as_of: date
+    expired_since: Decimal | None = None
+    next_expiry_date: date | None = None
+    next_expiry_amount: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -158,4 +161,7 @@ def balance_to_json(row: BalanceRow) -> dict[str, Any]:
         "estimated_balance": None if row.estimated_balance is None else str(row.estimated_balance),
         "currency": row.currency,
         "as_of": row.as_of.isoformat(),
+        "expired_since": None if row.expired_since is None else str(row.expired_since),
+        "next_expiry_date": None if row.next_expiry_date is None else row.next_expiry_date.isoformat(),
+        "next_expiry_amount": None if row.next_expiry_amount is None else str(row.next_expiry_amount),
     }

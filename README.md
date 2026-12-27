@@ -123,6 +123,8 @@ Neither OpenAI nor Anthropic exposes prepaid credit balance via API, so the CLI 
 ```bash
 llm-org-cost-monitor balance set openai 120.00 --date 2026-07-01 --note "after top-up"
 llm-org-cost-monitor balance add openai 25.00
+llm-org-cost-monitor balance add anthropic 500.00 --expires 2027-11-01
+llm-org-cost-monitor balance add anthropic 100.00 --date 2026-12-14 --monthly
 llm-org-cost-monitor balance adjust --date 2026-07-31 --note "credits expired" -- openai -13.73
 llm-org-cost-monitor balance log
 llm-org-cost-monitor balance show
@@ -130,8 +132,8 @@ llm-org-cost-monitor balance show --provider anthropic --format json
 ```
 
 - `balance set` records a balance snapshot (the anchor) copied from the provider console.
-- `balance add` records a credit top-up made after the last snapshot. The amount must be positive.
-- `balance adjust` records a credit change the cost APIs cannot see, such as expired credits or a refund. The amount is signed and must be nonzero: negative removes credit, positive adds it.
+- `balance add` records a credit: a purchase, or a free credit such as a monthly plan credit. The amount must be positive. See "Expiring and monthly credits" for `--expires` and `--monthly`.
+- `balance adjust` records a credit change the cost APIs cannot see, such as a refund. The amount is signed and must be nonzero: negative removes credit, positive adds it.
 - `balance log` lists ledger entries; `balance show` estimates current balances.
 
 For an additional organization, pass its account name with `--account`. Without this option, the entry belongs to the first organization of the provider:
@@ -141,6 +143,23 @@ llm-org-cost-monitor balance set anthropic 50.00 --account edu
 ```
 
 `balance show` estimates each organization separately. It prints a warning when the ledger has an account without an admin key.
+
+### Expiring and monthly credits
+
+Some credits expire, such as the monthly API credits of a Claude Max or Team plan. Record the credit once, and `balance show` calculates the unused part from the daily spend:
+
+- `--expires YYYY-MM-DD` gives one credit an end date.
+- `--monthly` renews the credit every month on the day of its `--date`. The unused part expires at each renewal. A day that a month does not have moves to the last day of that month.
+- If the amount or the day changes, record the new credit with `--monthly`. It replaces the older monthly credit of that account from its date.
+- If the credit ends, add an `"expires"` date to its ledger entry by hand. There is no renewal on or after that date.
+
+`balance show` adds the renewals to the purchases, subtracts the expired amounts, and reports the amount and date of the next expiry. How it counts:
+
+- Spend uses the credit that expires first. Credits without an end date are used last.
+- A credit stops at the start of its expiry day. Spend on that day counts against the next credit.
+- A `balance set` includes the credits recorded before it, and a renewal on the same day. Monthly credits continue after a `balance set`.
+- Renewals are assumed, because the provider APIs do not report credits. Check the console if a renewal can fail.
+- Do not also record the expiry of such a credit with `balance adjust`. It would be subtracted twice.
 
 Because a negative amount looks like a command-line option, pass `--` before the arguments:
 
@@ -154,7 +173,9 @@ The estimate is computed as:
 estimated balance = latest "set" amount
                   + "add" amounts recorded after that "set"
                   + "adjust" amounts recorded after that "set"   (signed)
+                  + renewals of monthly credits after that "set"
                   - API-reported spend from the "set" date through today
+                  - unused credits that expired after that "set"
 ```
 
 Entries are ordered by date; entries sharing a date keep file order. `add` and `adjust` entries dated before the latest `set` are ignored because the snapshot already reflects them.
@@ -187,7 +208,7 @@ The ledger lives at `~/.config/llm-org-cost-monitor/ledger.json` by default (ove
 }
 ```
 
-Ledger format version 2 added the `adjust` entry type. Version 3 added the optional `account` key, which names an additional organization; an entry without it belongs to the first organization. This tool reads versions 1 to 3 and writes version 3. An older ledger is upgraded in place the next time an entry is appended, after which older builds of the tool will refuse to read it.
+Ledger format version 2 added the `adjust` entry type. Version 3 added the optional `account` key, which names an additional organization; an entry without it belongs to the first organization. Version 3 also added the optional `expires` date and `monthly` flag for `add` entries. This tool reads versions 1 to 3 and writes version 3. An older ledger is upgraded in place the next time an entry is appended, after which older builds of the tool will refuse to read it.
 
 Hand-editing the file is supported; unknown entry keys are preserved. The CLI enforces the sign rules above, but the loader deliberately does not, so a hand-edited file can hold entries the CLI would refuse to write. Record credit reductions as `adjust` entries: a negative `add` still loads and still produces the right total, but it is reported under purchases rather than adjustments, and `balance show` warns when it finds one.
 
@@ -196,7 +217,7 @@ Accuracy caveats:
 - The estimate is deliberately conservative: spend on the anchor date itself is subtracted in full, even spend that occurred before you took the snapshot, so the estimate can be slightly lower than reality on and near the anchor date.
 - In the other direction, providers report spend with some lag, so the most recent usage may not be counted yet; intraday estimates can run slightly high until reporting catches up.
 - Provider cost APIs report usage costs only. Taxes, fees, and other invoice adjustments are not included.
-- Expired or promotional credits are invisible to the cost APIs. Record them yourself with `balance adjust` or they will not show up in the estimate.
+- Credits and expiries are invisible to the cost APIs. Record promotional credits with `balance add`, with `--expires` or `--monthly` if they expire. If you did not record an expiry date, record the expired amount with `balance adjust`.
 - Only USD is supported; spend records in other currencies are excluded with a warning.
 - Re-run `balance set` with the console balance after each top-up. This keeps the estimate anchored to reality and keeps the spend lookback short — Anthropic's cost report pages 31 days per request, so a months-old anchor makes `balance show` slower.
 

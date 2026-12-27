@@ -9,7 +9,6 @@ from llm_org_cost_monitor.ledger import (
     LedgerError,
     append_entry,
     compute_balance_row,
-    find_anchor,
     load_entries,
 )
 from llm_org_cost_monitor.models import CostRecord
@@ -296,18 +295,6 @@ def test_compute_only_uses_matching_provider_entries():
 
     assert row.anchor_amount == Decimal("50.00")
 
-
-def test_find_anchor_returns_latest_set():
-    entries = [
-        entry(day="2026-06-01", amount="500.00"),
-        entry(day="2026-07-01", amount="80.00"),
-        entry(type="add", day="2026-07-10", amount="20.00"),
-    ]
-
-    anchor = find_anchor(entries, "openai")
-
-    assert anchor.date == date(2026, 7, 1)
-    assert find_anchor(entries, "anthropic") is None
 
 
 def test_load_accepts_version_1_ledger(tmp_path):

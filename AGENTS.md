@@ -66,10 +66,13 @@ A suffix adds an organization: `ANTHROPIC_ADMIN_KEY_EDU` and the optional
   `load_settings()`, and a forgotten override writes to the real ledger.
 - Keep the "Balance tracking" accuracy caveats in `README.md` in sync with the
   estimate math in `ledger.py` (conservative anchor-day handling, USD only,
-  taxes/fees invisible; expired credits must be recorded with `balance adjust`).
+  taxes/fees invisible; credits and expiries are known only from the ledger).
+- **Expiring credits** (`expires`, `monthly` on `add` entries) are settled per day in
+  `ledger.py`. Fetch spend from `spend_start()`, not from the anchor date: a credit that was
+  active at the anchor can have earlier spend.
 - **Keep accounts separate.** `summarize()` groups by account label, and ledger entries carry
   an optional `account`. Select entries with `entries_for_account()` before calling
-  `find_anchor()` or `compute_balance_row()`, which filter by provider only.
+  `spend_start()` or `compute_balance_row()`, which filter by provider only.
 - **Ledger entry types are `set`, `add`, and `adjust`.** `set` is the anchor and must
   be >= 0, `add` must be > 0, `adjust` is signed and must be nonzero. Adding an entry
   type is a ledger format change: bump `LEDGER_VERSION`, extend

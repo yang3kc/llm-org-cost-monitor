@@ -70,9 +70,17 @@ def print_balance_table(rows: list[BalanceRow]) -> None:
     table.add_column("Purchases Since", justify="right")
     table.add_column("Adjustments", justify="right")
     table.add_column("Spend Since", justify="right")
+    # Only accounts with expiring credits need these two columns.
+    show_expiry = any(row.expired_since or row.next_expiry_date for row in rows)
+    if show_expiry:
+        table.add_column("Expired Since", justify="right")
     table.add_column("Est. Balance", justify="right")
+    if show_expiry:
+        table.add_column("Expiring Next", justify="right")
     table.add_column("As Of")
     for row in rows:
+        expired = "-" if row.expired_since is None else _money(row.expired_since)
+        expiring = "-" if row.next_expiry_date is None else f"{_money(row.next_expiry_amount)} on {row.next_expiry_date}"
         table.add_row(
             row.provider,
             row.label,
@@ -81,7 +89,9 @@ def print_balance_table(rows: list[BalanceRow]) -> None:
             _money(row.purchases_since),
             _money(row.adjustments_since),
             "-" if row.spend_since is None else _money(row.spend_since),
+            *([expired] if show_expiry else []),
             "-" if row.estimated_balance is None else _money(row.estimated_balance),
+            *([expiring] if show_expiry else []),
             row.as_of.isoformat(),
         )
     Console().print(table)
@@ -104,6 +114,9 @@ def print_balance_csv(rows: list[BalanceRow]) -> None:
         "estimated_balance",
         "currency",
         "as_of",
+        "expired_since",
+        "next_expiry_date",
+        "next_expiry_amount",
     ]
     writer = csv.DictWriter(sys.stdout, fieldnames=fieldnames)
     writer.writeheader()
@@ -120,6 +133,9 @@ def print_balance_csv(rows: list[BalanceRow]) -> None:
                 "estimated_balance": "" if row.estimated_balance is None else str(row.estimated_balance),
                 "currency": row.currency,
                 "as_of": row.as_of.isoformat(),
+                "expired_since": "" if row.expired_since is None else str(row.expired_since),
+                "next_expiry_date": "" if row.next_expiry_date is None else row.next_expiry_date.isoformat(),
+                "next_expiry_amount": "" if row.next_expiry_amount is None else str(row.next_expiry_amount),
             }
         )
 
