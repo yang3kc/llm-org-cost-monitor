@@ -1,6 +1,6 @@
 # llm-org-cost-monitor
 
-Local Python 3.12 CLI for checking organization-level costs across OpenAI and Anthropic organizations. It supports more than one organization per provider.
+Local Python 3.12 CLI for checking organization-level costs across OpenAI and Anthropic organizations. It supports more than one organization per provider. It can also show the balance of an OpenRouter account.
 
 The primary installed command is `llm-org-cost-monitor`. The shorter `llm-org-cost` command is also provided as a compatibility alias. The project name includes `org` because it reads provider organization cost reports rather than estimating individual request or model costs.
 
@@ -117,6 +117,17 @@ Supported output formats:
 - `csv`
 
 ## Balance tracking
+
+### OpenRouter
+
+OpenRouter reports its balance through its API, so it needs no ledger. Set `OPENROUTER_API_KEY`, and `balance show` adds a row with the credits bought minus the credits used. `OPENROUTER_ACCOUNT_LABEL` is optional.
+
+- The key must be allowed to read the account balance: an account-level management key, or a key created by the account owner. A key with a small spending limit is enough, because the request is free.
+- The ledger columns of this row are empty (`null` in JSON).
+- Credit grants that OpenRouter reports separately are not included.
+- Only the balance is supported. `summary` does not include OpenRouter spending.
+
+### OpenAI and Anthropic
 
 Neither OpenAI nor Anthropic exposes prepaid credit balance via API, so the CLI keeps a locally maintained ledger that you update when you buy credits. The `balance` commands never require API keys except `balance show`, which fetches spend.
 

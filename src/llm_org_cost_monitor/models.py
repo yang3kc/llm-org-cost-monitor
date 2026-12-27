@@ -70,12 +70,14 @@ class SummaryRow:
 
 @dataclass(frozen=True)
 class BalanceRow:
-    provider: ProviderName
+    """A balance. The ledger fields are None when the provider reports the balance itself."""
+
+    provider: ProviderName | Literal["openrouter"]
     label: str
-    anchor_date: date
-    anchor_amount: Decimal
-    purchases_since: Decimal
-    adjustments_since: Decimal
+    anchor_date: date | None
+    anchor_amount: Decimal | None
+    purchases_since: Decimal | None
+    adjustments_since: Decimal | None
     spend_since: Decimal | None
     estimated_balance: Decimal | None
     currency: str
@@ -87,7 +89,7 @@ class BalanceRow:
 
 @dataclass(frozen=True)
 class ProviderStatus:
-    provider: ProviderName
+    provider: ProviderName | Literal["openrouter"]
     label: str
     status: str
     metadata: str
@@ -153,10 +155,10 @@ def balance_to_json(row: BalanceRow) -> dict[str, Any]:
     return {
         "provider": row.provider,
         "label": row.label,
-        "anchor_date": row.anchor_date.isoformat(),
-        "anchor_amount": str(row.anchor_amount),
-        "purchases_since": str(row.purchases_since),
-        "adjustments_since": str(row.adjustments_since),
+        "anchor_date": None if row.anchor_date is None else row.anchor_date.isoformat(),
+        "anchor_amount": None if row.anchor_amount is None else str(row.anchor_amount),
+        "purchases_since": None if row.purchases_since is None else str(row.purchases_since),
+        "adjustments_since": None if row.adjustments_since is None else str(row.adjustments_since),
         "spend_since": None if row.spend_since is None else str(row.spend_since),
         "estimated_balance": None if row.estimated_balance is None else str(row.estimated_balance),
         "currency": row.currency,

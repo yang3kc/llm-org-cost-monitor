@@ -24,7 +24,7 @@ src/llm_org_cost_monitor/
                  compute_balance_row() estimate math, ledger format versioning
   models.py      CostRecord / SummaryRow / BalanceRow / ProviderStatus, GroupBy, summarize(), JSON serialization
   output.py      Rich table, JSON, and CSV renderers (cost summaries + balance rows)
-  providers.py   OpenAICostClient + AnthropicCostClient (httpx), pagination, name mapping, errors
+  providers.py   OpenAICostClient + AnthropicCostClient + OpenRouterClient (httpx), pagination, name mapping, errors
 tests/           pytest suite, one file per module
 ```
 
@@ -44,6 +44,7 @@ Configuration is via environment variables (or a local `.env`):
 `ANTHROPIC_ACCOUNT_LABEL`. Only one provider key is required to use that provider.
 A suffix adds an organization: `ANTHROPIC_ADMIN_KEY_EDU` and the optional
 `ANTHROPIC_ACCOUNT_LABEL_EDU` define the account `edu`. `config.py` finds these variables.
+The optional `OPENROUTER_API_KEY` adds the OpenRouter balance to `balance show`.
 `LLM_ORG_COST_LEDGER` optionally overrides the balance ledger location
 (default `~/.config/llm-org-cost-monitor/ledger.json`).
 
@@ -94,6 +95,12 @@ A suffix adds an organization: `ANTHROPIC_ADMIN_KEY_EDU` and the optional
   client, not in `dates.py` — OpenAI does return intraday data and a shared clamp would
   discard it. Pass `today=` to make it testable.
 - ID→name mapping is best-effort; on failure keep IDs and warn without leaking secrets.
+
+- Anthropic rate-limits these endpoints per organization. On 2026-12-26 the limit was 90
+  requests, with a wait of about 30 minutes after a 429. Each command uses one request for the
+  workspace names and one per 31 days of costs, so do not repeat live runs in parallel.
+- OpenRouter: `GET /api/v1/credits` gives `total_credits` and `total_usage`. It is used only
+  for `balance show` and `doctor`; it is not a cost provider and has no ledger entries.
 
 ## Release
 

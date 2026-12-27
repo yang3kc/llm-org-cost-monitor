@@ -7,7 +7,7 @@ from typing import Any
 import httpx
 
 from .dates import DateRange
-from .models import CostRecord, ProviderStatus
+from .models import BalanceRow, CostRecord, ProviderStatus
 
 USER_AGENT = "llm-org-cost-monitor/0.2.0"
 
@@ -231,6 +231,45 @@ class AnthropicCostClient:
                 break
             if seen_pages >= 100:
                 raise ProviderAPIError("anthropic", 599, "pagination exceeded 100 pages")
+
+
+class OpenRouterClient:
+    """Reads the account balance. OpenRouter reports it directly, so it needs no ledger."""
+
+    base_url = "https://openrouter.ai/api/v1"
+
+    def __init__(self, api_key: str | None, label: str = "OpenRouter", client: httpx.Client | None = None):
+        if not api_key:
+            raise MissingKeyError("OPENROUTER_API_KEY is not set")
+        self.label = label
+        self._client = client or httpx.Client(timeout=30)
+        self._headers = {"Authorization": f"Bearer {api_key}", "User-Agent": USER_AGENT}
+
+    def fetch_balance(self, today: date) -> BalanceRow:
+        try:
+            response = self._client.get(f"{self.base_url}/credits", headers=self._headers)
+        except httpx.HTTPError as exc:
+            # Balances of the other providers must still be shown.
+            raise ProviderAPIError("openrouter", 599, f"request failed: {type(exc).__name__}") from exc
+        data = _checked_json("openrouter", response).get("data")
+        if not isinstance(data, dict) or data.get("total_credits") is None or data.get("total_usage") is None:
+            raise ProviderAPIError("openrouter", 422, "response has no credit totals")
+        return BalanceRow(
+            provider="openrouter",
+            label=self.label,
+            anchor_date=None,
+            anchor_amount=None,
+            purchases_since=None,
+            adjustments_since=None,
+            spend_since=None,
+            estimated_balance=_decimal_from_value(data["total_credits"]) - _decimal_from_value(data["total_usage"]),
+            currency="USD",
+            as_of=today,
+        )
+
+    def doctor(self) -> ProviderStatus:
+        self.fetch_balance(_utc_today())
+        return ProviderStatus(provider="openrouter", label=self.label, status="ok", metadata="balance readable")
 
 
 def _checked_json(provider: str, response: httpx.Response) -> dict[str, Any]:

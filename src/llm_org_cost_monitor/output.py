@@ -79,18 +79,18 @@ def print_balance_table(rows: list[BalanceRow]) -> None:
         table.add_column("Expiring Next", justify="right")
     table.add_column("As Of")
     for row in rows:
-        expired = "-" if row.expired_since is None else _money(row.expired_since)
+        expired = _balance_money(row.expired_since)
         expiring = "-" if row.next_expiry_date is None else f"{_money(row.next_expiry_amount)} on {row.next_expiry_date}"
         table.add_row(
             row.provider,
             row.label,
-            row.anchor_date.isoformat(),
-            _money(row.anchor_amount),
-            _money(row.purchases_since),
-            _money(row.adjustments_since),
-            "-" if row.spend_since is None else _money(row.spend_since),
+            "-" if row.anchor_date is None else row.anchor_date.isoformat(),
+            _balance_money(row.anchor_amount),
+            _balance_money(row.purchases_since),
+            _balance_money(row.adjustments_since),
+            _balance_money(row.spend_since),
             *([expired] if show_expiry else []),
-            "-" if row.estimated_balance is None else _money(row.estimated_balance),
+            _balance_money(row.estimated_balance),
             *([expiring] if show_expiry else []),
             row.as_of.isoformat(),
         )
@@ -121,23 +121,11 @@ def print_balance_csv(rows: list[BalanceRow]) -> None:
     writer = csv.DictWriter(sys.stdout, fieldnames=fieldnames)
     writer.writeheader()
     for row in rows:
-        writer.writerow(
-            {
-                "provider": row.provider,
-                "label": row.label,
-                "anchor_date": row.anchor_date.isoformat(),
-                "anchor_amount": str(row.anchor_amount),
-                "purchases_since": str(row.purchases_since),
-                "adjustments_since": str(row.adjustments_since),
-                "spend_since": "" if row.spend_since is None else str(row.spend_since),
-                "estimated_balance": "" if row.estimated_balance is None else str(row.estimated_balance),
-                "currency": row.currency,
-                "as_of": row.as_of.isoformat(),
-                "expired_since": "" if row.expired_since is None else str(row.expired_since),
-                "next_expiry_date": "" if row.next_expiry_date is None else row.next_expiry_date.isoformat(),
-                "next_expiry_amount": "" if row.next_expiry_amount is None else str(row.next_expiry_amount),
-            }
-        )
+        writer.writerow(balance_to_json(row))  # None becomes an empty cell
+
+
+def _balance_money(value: Decimal | None) -> str:
+    return "-" if value is None else _money(value)
 
 
 def _money(value: Decimal) -> str:

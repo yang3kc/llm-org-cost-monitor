@@ -22,7 +22,7 @@ from .ledger import (
 )
 from .models import BalanceRow, GroupBy, ProviderStatus, summarize
 from .output import print_balance_csv, print_balance_json, print_balance_table, print_csv, print_json, print_table
-from .providers import AnthropicCostClient, MissingKeyError, OpenAICostClient, ProviderAPIError
+from .providers import AnthropicCostClient, MissingKeyError, OpenAICostClient, OpenRouterClient, ProviderAPIError
 
 app = typer.Typer(help="Check OpenAI and Anthropic organization costs.")
 balance_app = typer.Typer(help="Track prepaid credit balances with a local ledger.")
@@ -33,6 +33,7 @@ OutputFormat = Literal["table", "json", "csv"]
 PeriodOption = Literal["mtd", "last-7d", "last-30d"]
 ProviderOption = Literal["all", "openai", "anthropic"]
 LedgerProvider = Literal["openai", "anthropic"]
+BalanceProviderOption = Literal["all", "openai", "anthropic", "openrouter"]
 AccountOption = Annotated[
     str | None,
     typer.Option(
@@ -105,13 +106,19 @@ def doctor() -> None:
     """Verify configured admin keys without printing secrets."""
     settings = load_settings()
     statuses: list[ProviderStatus] = []
-    for account in settings.accounts:
-        provider, label = account.provider, account.label
-        if not account.admin_key:
+    checks = [
+        (account.provider, account.label, account.admin_key, lambda account=account: _build_client(account))
+        for account in settings.accounts
+    ]
+    if settings.openrouter_api_key:  # optional, so a missing key is not reported
+        key, label = settings.openrouter_api_key, settings.openrouter_label
+        checks.append(("openrouter", label, key, lambda: OpenRouterClient(key, label)))
+    for provider, label, admin_key, build_client in checks:
+        if not admin_key:
             statuses.append(ProviderStatus(provider=provider, label=label, status="missing-key", metadata="not configured"))
             continue
         try:
-            statuses.append(_build_client(account).doctor())
+            statuses.append(build_client().doctor())
         except ProviderAPIError as exc:
             status = "auth-failed" if exc.status_code in {401, 403} else "error"
             statuses.append(ProviderStatus(provider=provider, label=label, status=status, metadata=exc.message))
@@ -228,10 +235,10 @@ def _expiry_text(entry: LedgerEntry) -> str:
 
 @balance_app.command("show")
 def balance_show(
-    provider: Annotated[ProviderOption, typer.Option(help="Provider to include.")] = "all",
+    provider: Annotated[BalanceProviderOption, typer.Option(help="Provider to include.")] = "all",
     format: Annotated[OutputFormat, typer.Option(help="Output format.")] = "table",
 ) -> None:
-    """Estimate current prepaid balances from the ledger and API-reported spend."""
+    """Show prepaid balances: estimated from the ledger and spend, or reported by OpenRouter."""
     settings = load_settings()
     try:
         entries = load_entries(settings.ledger_path)
@@ -272,6 +279,14 @@ def balance_show(
         warnings.extend(f"{account.label}: {warning}" for warning in (*account_warnings, *row_warnings))
         if row is not None:
             rows.append(row)
+
+    if provider == "openrouter" or (provider == "all" and settings.openrouter_api_key):
+        try:
+            rows.append(OpenRouterClient(settings.openrouter_api_key, settings.openrouter_label).fetch_balance(today))
+        except MissingKeyError as exc:
+            warnings.append(str(exc))
+        except ProviderAPIError as exc:
+            failures.append(f"{settings.openrouter_label}: {exc}")
 
     for warning in warnings:
         err_console.print(f"Warning: {warning}")

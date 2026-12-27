@@ -31,6 +31,8 @@ class Account:
 class Settings:
     accounts: tuple[Account, ...]
     ledger_path: Path
+    openrouter_api_key: str | None = field(default=None, repr=False)
+    openrouter_label: str = "OpenRouter"
 
 
 def load_settings() -> Settings:
@@ -45,6 +47,8 @@ def load_settings() -> Settings:
     return Settings(
         accounts=tuple(accounts),
         ledger_path=Path(ledger_override).expanduser() if ledger_override else DEFAULT_LEDGER_PATH,
+        openrouter_api_key=os.getenv("OPENROUTER_API_KEY"),
+        openrouter_label=os.getenv("OPENROUTER_ACCOUNT_LABEL") or "OpenRouter",
     )
 
 
