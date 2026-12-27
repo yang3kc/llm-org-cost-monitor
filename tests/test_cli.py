@@ -299,7 +299,7 @@ def test_balance_set_add_log_work_without_keys(monkeypatch, tmp_path):
     assert add_result.exit_code == 0
     assert log_result.exit_code == 0
     raw = json.loads(ledger_path.read_text())
-    assert raw["version"] == 2
+    assert raw["version"] == 3
     assert [(item["type"], item["amount"]) for item in raw["entries"]] == [("set", "120.50"), ("add", "25.00")]
     assert raw["entries"][0]["note"] == "after top-up"
     assert "120.50" in log_result.stdout

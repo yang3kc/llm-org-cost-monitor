@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -10,8 +11,9 @@ from typing import Any, Literal
 
 from .models import BalanceRow, CostRecord, ProviderName
 
-LEDGER_VERSION = 2
-SUPPORTED_LEDGER_VERSIONS = (1, 2)
+LEDGER_VERSION = 3
+SUPPORTED_LEDGER_VERSIONS = (1, 2, 3)
+ACCOUNT_NAME_PATTERN = re.compile(r"[a-z0-9_]+")
 
 EntryType = Literal["set", "add", "adjust"]
 
@@ -29,6 +31,8 @@ class LedgerEntry:
     currency: str = "USD"
     note: str | None = None
     created_at: str | None = None
+    # None is the provider's first organization; otherwise the lowercase env var suffix.
+    account: str | None = None
 
 
 def load_entries(path: Path) -> list[LedgerEntry]:
@@ -78,11 +82,21 @@ def entry_to_json(entry: LedgerEntry) -> dict[str, Any]:
         "amount": str(entry.amount),
         "currency": entry.currency,
     }
+    if entry.account is not None:
+        payload["account"] = entry.account
     if entry.note is not None:
         payload["note"] = entry.note
     if entry.created_at is not None:
         payload["created_at"] = entry.created_at
     return payload
+
+
+def entries_for_account(
+    entries: list[LedgerEntry], provider: ProviderName, account: str | None
+) -> list[LedgerEntry]:
+    """Select one account's entries. Do this before find_anchor and compute_balance_row,
+    which look only at the provider."""
+    return [entry for entry in entries if entry.provider == provider and entry.account == account]
 
 
 def find_anchor(entries: list[LedgerEntry], provider: ProviderName) -> LedgerEntry | None:
@@ -196,6 +210,9 @@ def _parse_entry(path: Path, index: int, item: Any) -> LedgerEntry:
     currency = item.get("currency", "USD")
     if not isinstance(currency, str) or not currency:
         fail(f"invalid currency {currency!r}")
+    account = item.get("account")
+    if account is not None and not (isinstance(account, str) and ACCOUNT_NAME_PATTERN.fullmatch(account)):
+        fail(f"invalid account {account!r}")
     note = item.get("note")
     if note is not None and not isinstance(note, str):
         fail("note must be a string")
@@ -210,4 +227,5 @@ def _parse_entry(path: Path, index: int, item: Any) -> LedgerEntry:
         currency=currency,
         note=note,
         created_at=created_at,
+        account=account,
     )

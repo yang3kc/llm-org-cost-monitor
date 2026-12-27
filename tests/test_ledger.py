@@ -52,7 +52,7 @@ def test_append_and_load_round_trip(tmp_path):
     assert [str(e.amount) for e in entries] == ["120.50", "25.00"]
     assert entries[0].note == "after top-up"
     raw = json.loads(path.read_text())
-    assert raw["version"] == 2
+    assert raw["version"] == 3
     assert raw["entries"][0]["amount"] == "120.50"
     assert raw["entries"][1]["amount"] == "25.00"
     assert "note" not in raw["entries"][1]
@@ -85,7 +85,8 @@ def test_append_preserves_unknown_keys(tmp_path):
         json.dumps([1, 2]),
         json.dumps({"entries": []}),
         json.dumps({"version": 0, "entries": []}),
-        json.dumps({"version": 3, "entries": []}),
+        json.dumps({"version": 4, "entries": []}),
+        json.dumps({"version": 3, "entries": [{"provider": "anthropic", "account": "Edu Org", "type": "set", "date": "2026-07-01", "amount": "1"}]}),
         json.dumps({"version": 1, "entries": {}}),
         json.dumps({"version": 1, "entries": [{"provider": "google", "type": "set", "date": "2026-07-01", "amount": "1"}]}),
         json.dumps({"version": 1, "entries": [{"provider": "openai", "type": "reset", "date": "2026-07-01", "amount": "1"}]}),
@@ -325,7 +326,7 @@ def test_load_accepts_version_1_ledger(tmp_path):
     assert entries[0].amount == Decimal("100.00")
 
 
-def test_append_upgrades_version_1_ledger_to_version_2(tmp_path):
+def test_append_upgrades_version_1_ledger_to_current_version(tmp_path):
     path = tmp_path / "ledger.json"
     path.write_text(
         json.dumps(
@@ -339,7 +340,7 @@ def test_append_upgrades_version_1_ledger_to_version_2(tmp_path):
     append_entry(path, entry(type="adjust", day="2026-07-05", amount="-13.73"))
 
     raw = json.loads(path.read_text())
-    assert raw["version"] == 2
+    assert raw["version"] == 3
     assert len(raw["entries"]) == 2
 
 

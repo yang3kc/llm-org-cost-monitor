@@ -5,7 +5,7 @@ Guidance for AI agents working in this repository.
 ## What this is
 
 `llm-org-cost-monitor` is a local Python 3.12 CLI that reports **organization-level**
-costs from one OpenAI organization and one Anthropic organization. It reads the
+costs from one or more OpenAI and Anthropic organizations. It reads the
 providers' native org cost-report APIs — it does not estimate per-request or
 per-model costs.
 
@@ -42,6 +42,8 @@ uv build                            # build sdist + wheel
 Configuration is via environment variables (or a local `.env`):
 `OPENAI_ADMIN_KEY`, `ANTHROPIC_ADMIN_KEY`, `OPENAI_ACCOUNT_LABEL`,
 `ANTHROPIC_ACCOUNT_LABEL`. Only one provider key is required to use that provider.
+A suffix adds an organization: `ANTHROPIC_ADMIN_KEY_EDU` and the optional
+`ANTHROPIC_ACCOUNT_LABEL_EDU` define the account `edu`. `config.py` finds these variables.
 `LLM_ORG_COST_LEDGER` optionally overrides the balance ledger location
 (default `~/.config/llm-org-cost-monitor/ledger.json`).
 
@@ -65,6 +67,9 @@ Configuration is via environment variables (or a local `.env`):
 - Keep the "Balance tracking" accuracy caveats in `README.md` in sync with the
   estimate math in `ledger.py` (conservative anchor-day handling, USD only,
   taxes/fees invisible; expired credits must be recorded with `balance adjust`).
+- **Keep accounts separate.** `summarize()` groups by account label, and ledger entries carry
+  an optional `account`. Select entries with `entries_for_account()` before calling
+  `find_anchor()` or `compute_balance_row()`, which filter by provider only.
 - **Ledger entry types are `set`, `add`, and `adjust`.** `set` is the anchor and must
   be >= 0, `add` must be > 0, `adjust` is signed and must be nonzero. Adding an entry
   type is a ledger format change: bump `LEDGER_VERSION`, extend

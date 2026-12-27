@@ -15,15 +15,20 @@ from .models import BalanceRow, CostRecord, GroupBy, SummaryRow, balance_to_json
 
 def print_table(rows: list[SummaryRow], group_by: GroupBy) -> None:
     show_currency = len({row.currency for row in rows}) > 1
+    # Grouping by provider already shows the account label in the Group column.
+    accounts = {(row.provider, row.account) for row in rows}
+    show_account = group_by != "provider" and len(accounts) > len({row.provider for row in rows})
     table = Table(title=f"LLM Organization Costs by {group_by}")
     table.add_column("Provider")
+    if show_account:
+        table.add_column("Account")
     table.add_column("Group")
     if show_currency:
         table.add_column("Currency")
     table.add_column("Amount", justify="right")
     table.add_column("Records", justify="right")
     for row in sorted(rows, key=lambda row: (row.provider, -row.amount, row.group, row.currency)):
-        values = [row.provider, row.group]
+        values = [row.provider, row.account, row.group] if show_account else [row.provider, row.group]
         if show_currency:
             values.append(row.currency)
         values.extend([_money(row.amount), str(row.records)])
@@ -41,7 +46,7 @@ def print_json(records: list[CostRecord], rows: list[SummaryRow], group_by: Grou
 
 
 def print_csv(rows: list[SummaryRow]) -> None:
-    writer = csv.DictWriter(sys.stdout, fieldnames=["group", "provider", "currency", "amount", "records"])
+    writer = csv.DictWriter(sys.stdout, fieldnames=["group", "provider", "currency", "amount", "records", "account"])
     writer.writeheader()
     for row in rows:
         writer.writerow(
@@ -51,6 +56,7 @@ def print_csv(rows: list[SummaryRow]) -> None:
                 "currency": row.currency,
                 "amount": str(row.amount),
                 "records": row.records,
+                "account": row.account,
             }
         )
 

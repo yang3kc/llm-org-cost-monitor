@@ -65,6 +65,7 @@ class SummaryRow:
     currency: str
     amount: Decimal
     records: int
+    account: str = ""
 
 
 @dataclass(frozen=True)
@@ -89,19 +90,32 @@ class ProviderStatus:
     metadata: str
 
 
-def summarize(records: list[CostRecord], group_by: GroupBy) -> list[SummaryRow]:
-    grouped: dict[tuple[str, str, str], tuple[Decimal, int]] = {}
+def summarize(
+    records: list[CostRecord], group_by: GroupBy, zero_spend_accounts: list[str] | None = None
+) -> list[SummaryRow]:
+    """Sum records per group. Accounts stay separate, because two organizations of one
+    provider can have workspaces with the same name.
+
+    `zero_spend_accounts` lists the labels of accounts that reported no cost. They get a
+    zero row when grouping by provider, so that a checked account is never missing.
+    """
+    grouped: dict[tuple[str, str, str, str], tuple[Decimal, int]] = {}
+    if group_by == "provider":
+        for label in zero_spend_accounts or []:
+            grouped[(label, "", label, "USD")] = (Decimal("0"), 0)
     for record in records:
         provider = record.provider if group_by != "provider" else ""
-        key = (record.display_name(group_by), provider, record.currency.upper())
+        key = (record.display_name(group_by), provider, record.account_label, record.currency.upper())
         amount, count = grouped.get(key, (Decimal("0"), 0))
         grouped[key] = (amount + record.amount, count + 1)
 
     rows = [
-        SummaryRow(group=group, provider=provider or "all", currency=currency, amount=amount, records=count)
-        for (group, provider, currency), (amount, count) in grouped.items()
+        SummaryRow(
+            group=group, provider=provider or "all", currency=currency, amount=amount, records=count, account=account
+        )
+        for (group, provider, account, currency), (amount, count) in grouped.items()
     ]
-    return sorted(rows, key=lambda row: (row.currency, -row.amount, row.group, row.provider))
+    return sorted(rows, key=lambda row: (row.currency, -row.amount, row.group, row.provider, row.account))
 
 
 def record_to_json(record: CostRecord) -> dict[str, Any]:
@@ -125,6 +139,7 @@ def summary_to_json(row: SummaryRow) -> dict[str, Any]:
     return {
         "group": row.group,
         "provider": row.provider,
+        "account": row.account,
         "amount": str(row.amount),
         "currency": row.currency,
         "records": row.records,

@@ -8,9 +8,18 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from .config import load_settings
+from .config import Account, load_account, load_settings
 from .dates import DateRange, parse_cli_range, range_for_period, range_since
-from .ledger import LedgerEntry, LedgerError, append_entry, compute_balance_row, find_anchor, load_entries
+from .ledger import (
+    ACCOUNT_NAME_PATTERN,
+    LedgerEntry,
+    LedgerError,
+    append_entry,
+    compute_balance_row,
+    entries_for_account,
+    find_anchor,
+    load_entries,
+)
 from .models import BalanceRow, GroupBy, ProviderStatus, summarize
 from .output import print_balance_csv, print_balance_json, print_balance_table, print_csv, print_json, print_table
 from .providers import AnthropicCostClient, MissingKeyError, OpenAICostClient, ProviderAPIError
@@ -24,6 +33,13 @@ OutputFormat = Literal["table", "json", "csv"]
 PeriodOption = Literal["mtd", "last-7d", "last-30d"]
 ProviderOption = Literal["all", "openai", "anthropic"]
 LedgerProvider = Literal["openai", "anthropic"]
+AccountOption = Annotated[
+    str | None,
+    typer.Option(
+        "--account",
+        help="Extra organization: the suffix of its key variable, e.g. 'edu' for ANTHROPIC_ADMIN_KEY_EDU.",
+    ),
+]
 
 
 @app.command()
@@ -46,34 +62,34 @@ def summary(
     warnings = []
     failures = []
 
-    provider_clients = (
-        ("openai", lambda: OpenAICostClient(settings.openai_admin_key, settings.openai_label)),
-        ("anthropic", lambda: AnthropicCostClient(settings.anthropic_admin_key, settings.anthropic_label)),
-    )
-    for provider_name, build_client in provider_clients:
-        if provider != "all" and provider != provider_name:
+    zero_spend_accounts = []
+
+    for account in settings.accounts:
+        if provider != "all" and provider != account.provider:
             continue
         try:
-            client = build_client()
-            provider_records, provider_warnings = client.fetch_costs(date_range)
-            records.extend(provider_records)
-            warnings.extend(provider_warnings)
+            account_records, account_warnings = _build_client(account).fetch_costs(date_range)
+            records.extend(account_records)
+            warnings.extend(f"{account.label}: {warning}" for warning in account_warnings)
+            # A warning can mean that the request was skipped, which is not confirmed $0 spend.
+            if not account_records and not account_warnings:
+                zero_spend_accounts.append(account.label)
         except MissingKeyError as exc:
             warnings.append(str(exc))
         except ProviderAPIError as exc:
-            failures.append(str(exc))
+            failures.append(f"{account.label}: {exc}")
 
     for warning in warnings:
         err_console.print(f"Warning: {warning}")
     for failure in failures:
         err_console.print(f"Error: {failure}")
 
-    if not records and failures:
+    rows = summarize(records, group, zero_spend_accounts)
+    if not rows and failures:
         raise typer.Exit(code=1)
-    if not records and not warnings:
+    if not rows and not warnings:
         raise typer.Exit(code=1)
 
-    rows = summarize(records, group)
     if format == "table":
         print_table(rows, group)
     elif format == "json":
@@ -89,15 +105,13 @@ def doctor() -> None:
     """Verify configured admin keys without printing secrets."""
     settings = load_settings()
     statuses: list[ProviderStatus] = []
-    for provider, label, key, client_type in (
-        ("openai", settings.openai_label, settings.openai_admin_key, OpenAICostClient),
-        ("anthropic", settings.anthropic_label, settings.anthropic_admin_key, AnthropicCostClient),
-    ):
-        if not key:
+    for account in settings.accounts:
+        provider, label = account.provider, account.label
+        if not account.admin_key:
             statuses.append(ProviderStatus(provider=provider, label=label, status="missing-key", metadata="not configured"))
             continue
         try:
-            statuses.append(client_type(key, label).doctor())
+            statuses.append(_build_client(account).doctor())
         except ProviderAPIError as exc:
             status = "auth-failed" if exc.status_code in {401, 403} else "error"
             statuses.append(ProviderStatus(provider=provider, label=label, status=status, metadata=exc.message))
@@ -121,9 +135,10 @@ def balance_set(
     amount: Annotated[str, typer.Argument(help="Balance shown in the provider console, e.g. 120.00.")],
     date_: Annotated[str | None, typer.Option("--date", help="Snapshot date, YYYY-MM-DD. Defaults to today.")] = None,
     note: Annotated[str | None, typer.Option(help="Optional note stored with the entry.")] = None,
+    account: AccountOption = None,
 ) -> None:
     """Record a balance snapshot (anchor) copied from the provider console."""
-    _record_ledger_entry("set", provider, amount, date_, note)
+    _record_ledger_entry("set", provider, amount, date_, note, account)
 
 
 @balance_app.command("add")
@@ -132,9 +147,10 @@ def balance_add(
     amount: Annotated[str, typer.Argument(help="Credit amount purchased, e.g. 25.00.")],
     date_: Annotated[str | None, typer.Option("--date", help="Purchase date, YYYY-MM-DD. Defaults to today.")] = None,
     note: Annotated[str | None, typer.Option(help="Optional note stored with the entry.")] = None,
+    account: AccountOption = None,
 ) -> None:
     """Record a credit top-up made after the last balance snapshot."""
-    _record_ledger_entry("add", provider, amount, date_, note)
+    _record_ledger_entry("add", provider, amount, date_, note, account)
 
 
 @balance_app.command("adjust")
@@ -146,9 +162,10 @@ def balance_adjust(
     ],
     date_: Annotated[str | None, typer.Option("--date", help="Adjustment date, YYYY-MM-DD. Defaults to today.")] = None,
     note: Annotated[str | None, typer.Option(help="Optional note stored with the entry.")] = None,
+    account: AccountOption = None,
 ) -> None:
     """Record a credit change the cost APIs cannot see, such as an expiry or refund."""
-    _record_ledger_entry("adjust", provider, amount, date_, note)
+    _record_ledger_entry("adjust", provider, amount, date_, note, account)
 
 
 @balance_app.command("log")
@@ -171,6 +188,9 @@ def balance_log(
     table = Table(title=f"Balance Ledger ({settings.ledger_path})")
     table.add_column("Date")
     table.add_column("Provider")
+    show_account = any(entry.account for entry in selected)
+    if show_account:
+        table.add_column("Account")
     table.add_column("Type")
     table.add_column("Amount", justify="right")
     table.add_column("Currency")
@@ -179,6 +199,7 @@ def balance_log(
         table.add_row(
             entry.date.isoformat(),
             entry.provider,
+            *([entry.account or ""] if show_account else []),
             entry.type,
             str(entry.amount),
             entry.currency,
@@ -205,35 +226,32 @@ def balance_show(
     warnings: list[str] = []
     failures: list[str] = []
 
-    provider_clients = (
-        ("openai", settings.openai_label, lambda: OpenAICostClient(settings.openai_admin_key, settings.openai_label)),
-        (
-            "anthropic",
-            settings.anthropic_label,
-            lambda: AnthropicCostClient(settings.anthropic_admin_key, settings.anthropic_label),
-        ),
-    )
-    for provider_name, label, build_client in provider_clients:
-        if provider != "all" and provider != provider_name:
+    # Include accounts that are in the ledger but have no key, so that they are reported.
+    configured = {(account.provider, account.name) for account in settings.accounts}
+    ledger_only = {(entry.provider, entry.account) for entry in entries if entry.account} - configured
+    accounts = [*settings.accounts, *(load_account(*key) for key in sorted(ledger_only))]
+
+    for account in accounts:
+        if provider != "all" and provider != account.provider:
             continue
-        if not any(entry.provider == provider_name for entry in entries):
+        account_entries = entries_for_account(entries, account.provider, account.name)
+        if not account_entries:
             continue
-        anchor = find_anchor(entries, provider_name)
+        anchor = find_anchor(account_entries, account.provider)
         spend_records = None
+        account_warnings: list[str] = []
         if anchor is not None:
             try:
                 date_range = range_since(anchor.date, today)
-                client = build_client()
-                spend_records, provider_warnings = client.fetch_costs(date_range)
-                warnings.extend(provider_warnings)
+                spend_records, account_warnings = _build_client(account).fetch_costs(date_range)
             except MissingKeyError as exc:
-                warnings.append(str(exc))
-            except ProviderAPIError as exc:
-                failures.append(str(exc))
-            except ValueError as exc:
-                failures.append(f"{provider_name}: {exc}")
-        row, row_warnings = compute_balance_row(provider_name, label, entries, spend_records, today)
-        warnings.extend(row_warnings)
+                account_warnings = [str(exc)]
+            except (ProviderAPIError, ValueError) as exc:
+                failures.append(f"{account.label}: {exc}")
+        row, row_warnings = compute_balance_row(
+            account.provider, account.label, account_entries, spend_records, today
+        )
+        warnings.extend(f"{account.label}: {warning}" for warning in (*account_warnings, *row_warnings))
         if row is not None:
             rows.append(row)
 
@@ -258,12 +276,20 @@ def balance_show(
         raise typer.BadParameter(f"Unsupported format: {format}")
 
 
+def _build_client(account: Account) -> OpenAICostClient | AnthropicCostClient:
+    if account.name and not account.admin_key:
+        raise MissingKeyError(f"{account.key_env} is not set")
+    client_type = OpenAICostClient if account.provider == "openai" else AnthropicCostClient
+    return client_type(account.admin_key, account.label)
+
+
 def _record_ledger_entry(
     entry_type: Literal["set", "add", "adjust"],
     provider: LedgerProvider,
     amount: str,
     date_str: str | None,
     note: str | None,
+    account: str | None,
 ) -> None:
     try:
         value = Decimal(amount)
@@ -277,6 +303,11 @@ def _record_ledger_entry(
         raise typer.BadParameter("top-up for 'add' must be > 0")
     if entry_type == "adjust" and value == 0:
         raise typer.BadParameter("adjustment for 'adjust' must be nonzero")
+
+    if account is not None:
+        account = account.lower()
+        if not ACCOUNT_NAME_PATTERN.fullmatch(account):
+            raise typer.BadParameter(f"account may contain only letters, digits, and underscores, got {account!r}")
 
     if date_str is None:
         entry_date = date.today()
@@ -297,6 +328,7 @@ def _record_ledger_entry(
         currency="USD",
         note=note,
         created_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        account=account,
     )
     try:
         append_entry(settings.ledger_path, entry)
@@ -305,7 +337,8 @@ def _record_ledger_entry(
         raise typer.Exit(code=1) from exc
 
     label = {"set": "balance snapshot", "add": "top-up", "adjust": "adjustment"}[entry_type]
-    typer.echo(f"Recorded {provider} {label} {value} USD on {entry_date.isoformat()} in {settings.ledger_path}")
+    target = f"{provider} ({account})" if account else provider
+    typer.echo(f"Recorded {target} {label} {value} USD on {entry_date.isoformat()} in {settings.ledger_path}")
 
 
 def _resolve_date_range(period: PeriodOption | None, start: str | None, end: str | None) -> DateRange:

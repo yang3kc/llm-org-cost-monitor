@@ -1,6 +1,6 @@
 # llm-org-cost-monitor
 
-Local Python 3.12 CLI for checking organization-level costs across one OpenAI organization and one Anthropic organization.
+Local Python 3.12 CLI for checking organization-level costs across OpenAI and Anthropic organizations. It supports more than one organization per provider.
 
 The primary installed command is `llm-org-cost-monitor`. The shorter `llm-org-cost` command is also provided as a compatibility alias. The project name includes `org` because it reads provider organization cost reports rather than estimating individual request or model costs.
 
@@ -43,6 +43,21 @@ LLM_ORG_COST_LEDGER=~/.config/llm-org-cost-monitor/ledger.json
 ```
 
 Only one provider key is required if you only want reports for that provider. The account label variables are optional and default to `OpenAI` and `Anthropic`. `LLM_ORG_COST_LEDGER` is optional and overrides the balance ledger location, which defaults to `~/.config/llm-org-cost-monitor/ledger.json`.
+
+### More than one organization per provider
+
+To add an organization, set another admin key with a suffix. The suffix is the name of the account:
+
+```dotenv
+ANTHROPIC_ADMIN_KEY_EDU=...
+ANTHROPIC_ACCOUNT_LABEL_EDU=Anthropic Edu
+```
+
+- The CLI finds every nonempty `OPENAI_ADMIN_KEY_<NAME>` and `ANTHROPIC_ADMIN_KEY_<NAME>` variable.
+- The label is optional. The default is the provider name plus the suffix, such as `Anthropic Edu`. Give each account a different label, because reports separate accounts by label.
+- `--provider anthropic` includes all Anthropic organizations.
+- Each organization keeps its own rows in every grouping, even when two organizations have a workspace with the same name. The table shows an `Account` column when a provider has more than one account in the result. JSON and CSV output always have an `account` field.
+- If one organization fails, the CLI prints an error with its label to stderr and still reports the others.
 
 The CLI does not accept API keys as command-line flags. This keeps secrets out of shell history, terminal scrollback, and process listings.
 
@@ -91,6 +106,8 @@ Supported summary groups:
 - `api-key`
 - `day-project-workspace`
 
+With `provider`, an organization that was checked and has no costs gets a `$0.00` row. It gets no row when its request was skipped or failed, or when the provider returned a warning.
+
 `project-workspace` combines the two provider-native ownership views: OpenAI costs are grouped by project and Anthropic costs are grouped by workspace. `api-key` groups OpenAI costs by `api_key_id`; Anthropic rows are reported as `Unsupported/Unattributed` because Anthropic cost reports do not currently expose API key attribution. `day-project-workspace` applies the combined project/workspace view per day.
 
 Supported output formats:
@@ -117,6 +134,14 @@ llm-org-cost-monitor balance show --provider anthropic --format json
 - `balance adjust` records a credit change the cost APIs cannot see, such as expired credits or a refund. The amount is signed and must be nonzero: negative removes credit, positive adds it.
 - `balance log` lists ledger entries; `balance show` estimates current balances.
 
+For an additional organization, pass its account name with `--account`. Without this option, the entry belongs to the first organization of the provider:
+
+```bash
+llm-org-cost-monitor balance set anthropic 50.00 --account edu
+```
+
+`balance show` estimates each organization separately. It prints a warning when the ledger has an account without an admin key.
+
 Because a negative amount looks like a command-line option, pass `--` before the arguments:
 
 ```bash
@@ -138,7 +163,7 @@ The ledger lives at `~/.config/llm-org-cost-monitor/ledger.json` by default (ove
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "entries": [
     {
       "provider": "openai",
@@ -162,7 +187,7 @@ The ledger lives at `~/.config/llm-org-cost-monitor/ledger.json` by default (ove
 }
 ```
 
-Ledger format version 2 added the `adjust` entry type. This tool reads version 1 and version 2 files, and writes version 2. A version 1 ledger is upgraded in place the next time an entry is appended, after which older builds of the tool will refuse to read it.
+Ledger format version 2 added the `adjust` entry type. Version 3 added the optional `account` key, which names an additional organization; an entry without it belongs to the first organization. This tool reads versions 1 to 3 and writes version 3. An older ledger is upgraded in place the next time an entry is appended, after which older builds of the tool will refuse to read it.
 
 Hand-editing the file is supported; unknown entry keys are preserved. The CLI enforces the sign rules above, but the loader deliberately does not, so a hand-edited file can hold entries the CLI would refuse to write. Record credit reductions as `adjust` entries: a negative `add` still loads and still produces the right total, but it is reported under purchases rather than adjustments, and `balance show` warns when it finds one.
 
