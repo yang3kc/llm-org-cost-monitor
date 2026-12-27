@@ -5,13 +5,13 @@ import json
 import os
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal
 
-from .models import BalanceRow, CostRecord, ProviderName
+from .models import BalanceRow, CostRecord, LedgerProvider
 
 LEDGER_VERSION = 3
 SUPPORTED_LEDGER_VERSIONS = (1, 2, 3)
@@ -26,7 +26,7 @@ class LedgerError(RuntimeError):
 
 @dataclass(frozen=True)
 class LedgerEntry:
-    provider: ProviderName
+    provider: LedgerProvider
     type: EntryType
     date: date
     amount: Decimal
@@ -114,14 +114,14 @@ def entry_to_json(entry: LedgerEntry) -> dict[str, Any]:
 
 
 def entries_for_account(
-    entries: list[LedgerEntry], provider: ProviderName, account: str | None
+    entries: list[LedgerEntry], provider: LedgerProvider, account: str | None
 ) -> list[LedgerEntry]:
     """Select one account's entries. Do this before spend_start and compute_balance_row,
     which look only at the provider."""
     return [entry for entry in entries if entry.provider == provider and entry.account == account]
 
 
-def spend_start(entries: list[LedgerEntry], provider: ProviderName, today: date) -> date | None:
+def spend_start(entries: list[LedgerEntry], provider: LedgerProvider, today: date) -> date | None:
     """First day whose spend compute_balance_row needs, or None without an anchor.
 
     This is the anchor date, or earlier when an expiring credit was active on that date:
@@ -138,7 +138,7 @@ def spend_start(entries: list[LedgerEntry], provider: ProviderName, today: date)
 
 
 def compute_balance_row(
-    provider: ProviderName,
+    provider: LedgerProvider,
     label: str,
     entries: list[LedgerEntry],
     spend_records: list[CostRecord] | None,
@@ -223,6 +223,16 @@ def compute_balance_row(
     return row, warnings
 
 
+def statement_balance_row(
+    provider: LedgerProvider, label: str, entries: list[LedgerEntry]
+) -> tuple[BalanceRow | None, list[str]]:
+    """Balance of a provider without a spend API. It is dated by the newest entry, not today,
+    because the spending after that entry is not known."""
+    as_of = max((entry.date for entry in entries), default=date.min)
+    row, warnings = compute_balance_row(provider, label, entries, [], as_of)
+    return row and replace(row, spend_since=None), warnings
+
+
 def _credit_lots(ordered: list[LedgerEntry], anchor_index: int, today: date) -> list[CreditLot]:
     """Expand the expiring credits, including the renewals of monthly credits up to today."""
     anchor = ordered[anchor_index]
@@ -289,7 +299,7 @@ def _add_months(day: date, months: int) -> date:
 
 
 def _ordered_entries_and_anchor(
-    entries: list[LedgerEntry], provider: ProviderName
+    entries: list[LedgerEntry], provider: LedgerProvider
 ) -> tuple[list[LedgerEntry], int | None]:
     ordered = sorted((entry for entry in entries if entry.provider == provider), key=lambda entry: entry.date)
     anchor_index: int | None = None
@@ -306,7 +316,7 @@ def _parse_entry(path: Path, index: int, item: Any) -> LedgerEntry:
     if not isinstance(item, dict):
         fail("must be a JSON object")
     provider = item.get("provider")
-    if provider not in ("openai", "anthropic"):
+    if provider not in ("openai", "anthropic", "gemini"):
         fail(f"invalid provider {provider!r}")
     entry_type = item.get("type")
     if entry_type not in ("set", "add", "adjust"):

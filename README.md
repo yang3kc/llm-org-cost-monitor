@@ -1,6 +1,6 @@
 # llm-org-cost-monitor
 
-Local Python 3.12 CLI for checking organization-level costs across OpenAI and Anthropic organizations. It supports more than one organization per provider. It can also show the balance of an OpenRouter account and an xAI team.
+Local Python 3.12 CLI for checking organization-level costs across OpenAI and Anthropic organizations. It supports more than one organization per provider. It can also show the balance of an OpenRouter account and an xAI team, and a Gemini balance that you record from the monthly statement.
 
 The primary installed command is `llm-org-cost-monitor`. The shorter `llm-org-cost` command is also provided as a compatibility alias. The project name includes `org` because it reads provider organization cost reports rather than estimating individual request or model costs.
 
@@ -136,6 +136,19 @@ xAI also reports its prepaid balance, so it needs no ledger. Set `XAI_MANAGEMENT
 - The balance is never below zero, because xAI invoices spending above the prepaid credits.
 - Only the balance is supported. `summary` does not include xAI spending.
 
+### Gemini
+
+Google has no documented API for the prepaid Gemini balance, so record it once a month from the Google Cloud statement:
+
+```bash
+llm-org-cost-monitor balance set gemini 86.01 --date 2026-11-30 --note "November statement"
+```
+
+- Google shows credit as a negative number. An ending balance of `-$86.01` is recorded as `86.01`.
+- Use the last day of the statement as the date. `balance show` prints the date of the newest entry under "As Of", because it does not know the spending after that date.
+- A top-up between two statements can be recorded with `balance add gemini`. The next `balance set` replaces it.
+- No key is needed. `GEMINI_ACCOUNT_LABEL` is optional. `summary` and `doctor` do not include Gemini.
+
 ### OpenAI and Anthropic
 
 Neither OpenAI nor Anthropic exposes prepaid credit balance via API, so the CLI keeps a locally maintained ledger that you update when you buy credits. The `balance` commands never require API keys except `balance show`, which fetches spend.
@@ -228,7 +241,7 @@ The ledger lives at `~/.config/llm-org-cost-monitor/ledger.json` by default (ove
 }
 ```
 
-Ledger format version 2 added the `adjust` entry type. Version 3 added the optional `account` key, which names an additional organization; an entry without it belongs to the first organization. Version 3 also added the optional `expires` date and `monthly` flag for `add` entries. This tool reads versions 1 to 3 and writes version 3. An older ledger is upgraded in place the next time an entry is appended, after which older builds of the tool will refuse to read it.
+Ledger format version 2 added the `adjust` entry type. Version 3 added the optional `account` key, which names an additional organization; an entry without it belongs to the first organization. Version 3 also added the optional `expires` date and `monthly` flag for `add` entries. This tool reads versions 1 to 3 and writes version 3. An older ledger is upgraded in place the next time an entry is appended, after which older builds of the tool will refuse to read it. Builds from before Gemini support also refuse a ledger with a `gemini` entry.
 
 Hand-editing the file is supported; unknown entry keys are preserved. The CLI enforces the sign rules above, but the loader deliberately does not, so a hand-edited file can hold entries the CLI would refuse to write. Record credit reductions as `adjust` entries: a negative `add` still loads and still produces the right total, but it is reported under purchases rather than adjustments, and `balance show` warns when it finds one.
 

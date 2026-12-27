@@ -6,18 +6,19 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from .models import ProviderName
+from .models import LedgerProvider, ProviderName
 
 DEFAULT_LEDGER_PATH = Path.home() / ".config" / "llm-org-cost-monitor" / "ledger.json"
 
-PROVIDER_TITLES: dict[ProviderName, str] = {"openai": "OpenAI", "anthropic": "Anthropic"}
+COST_PROVIDERS: tuple[ProviderName, ...] = ("openai", "anthropic")
+PROVIDER_TITLES: dict[LedgerProvider, str] = {"openai": "OpenAI", "anthropic": "Anthropic", "gemini": "Gemini"}
 
 
 @dataclass(frozen=True)
 class Account:
     """One provider organization. `name` is None for the provider's first organization."""
 
-    provider: ProviderName
+    provider: LedgerProvider
     name: str | None
     label: str
     admin_key: str | None = field(repr=False)
@@ -41,7 +42,7 @@ class Settings:
 def load_settings() -> Settings:
     load_dotenv()
     accounts: list[Account] = []
-    for provider in PROVIDER_TITLES:
+    for provider in COST_PROVIDERS:
         accounts.append(load_account(provider, None))
         prefix = _env_name(provider, "ADMIN_KEY", None) + "_"
         names = {key.removeprefix(prefix).lower() for key, value in os.environ.items() if key.startswith(prefix) and value}
@@ -58,7 +59,7 @@ def load_settings() -> Settings:
     )
 
 
-def load_account(provider: ProviderName, name: str | None) -> Account:
+def load_account(provider: LedgerProvider, name: str | None) -> Account:
     default_label = PROVIDER_TITLES[provider]
     if name:
         default_label += " " + name.replace("_", " ").title()
@@ -70,5 +71,5 @@ def load_account(provider: ProviderName, name: str | None) -> Account:
     )
 
 
-def _env_name(provider: ProviderName, kind: str, name: str | None) -> str:
+def _env_name(provider: LedgerProvider, kind: str, name: str | None) -> str:
     return "_".join(part.upper() for part in (provider, kind, name) if part)

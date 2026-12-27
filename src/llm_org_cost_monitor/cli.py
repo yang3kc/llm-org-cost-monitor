@@ -20,8 +20,9 @@ from .ledger import (
     entries_for_account,
     load_entries,
     spend_start,
+    statement_balance_row,
 )
-from .models import BalanceOnlyProvider, BalanceRow, GroupBy, ProviderStatus, summarize
+from .models import BalanceOnlyProvider, BalanceRow, GroupBy, LedgerProvider, ProviderStatus, summarize
 from .output import print_balance_csv, print_balance_json, print_balance_table, print_csv, print_json, print_table
 from .providers import (
     AnthropicCostClient,
@@ -40,8 +41,8 @@ err_console = Console(stderr=True)
 OutputFormat = Literal["table", "json", "csv"]
 PeriodOption = Literal["mtd", "last-7d", "last-30d"]
 ProviderOption = Literal["all", "openai", "anthropic"]
-LedgerProvider = Literal["openai", "anthropic"]
-BalanceProviderOption = Literal["all", "openai", "anthropic", "openrouter", "xai"]
+LedgerProviderOption = Literal["all", "openai", "anthropic", "gemini"]
+BalanceProviderOption = Literal["all", "openai", "anthropic", "gemini", "openrouter", "xai"]
 AccountOption = Annotated[
     str | None,
     typer.Option(
@@ -193,7 +194,7 @@ def balance_adjust(
 
 @balance_app.command("log")
 def balance_log(
-    provider: Annotated[ProviderOption, typer.Option(help="Provider to include.")] = "all",
+    provider: Annotated[LedgerProviderOption, typer.Option(help="Provider to include.")] = "all",
 ) -> None:
     """List recorded ledger entries."""
     settings = load_settings()
@@ -247,7 +248,7 @@ def balance_show(
     provider: Annotated[BalanceProviderOption, typer.Option(help="Provider to include.")] = "all",
     format: Annotated[OutputFormat, typer.Option(help="Output format.")] = "table",
 ) -> None:
-    """Show prepaid balances: estimated from the ledger and spend, or reported by OpenRouter and xAI."""
+    """Show prepaid balances: estimated from the ledger and spend, reported by OpenRouter and xAI, or from the last Gemini statement."""
     settings = load_settings()
     try:
         entries = load_entries(settings.ledger_path)
@@ -261,15 +262,23 @@ def balance_show(
     failures: list[str] = []
 
     # Include accounts that are in the ledger but have no key, so that they are reported.
+    # Gemini accounts never have a key.
     configured = {(account.provider, account.name) for account in settings.accounts}
-    ledger_only = {(entry.provider, entry.account) for entry in entries if entry.account} - configured
-    accounts = [*settings.accounts, *(load_account(*key) for key in sorted(ledger_only))]
+    ledger_only = {(entry.provider, entry.account) for entry in entries if entry.account or entry.provider == "gemini"}
+    ledger_only -= configured
+    accounts = [*settings.accounts, *(load_account(*key) for key in sorted(ledger_only, key=lambda key: (key[0], key[1] or "")))]
 
     for account in accounts:
         if provider != "all" and provider != account.provider:
             continue
         account_entries = entries_for_account(entries, account.provider, account.name)
         if not account_entries:
+            continue
+        if account.provider == "gemini":
+            row, row_warnings = statement_balance_row(account.provider, account.label, account_entries)
+            warnings.extend(f"{account.label}: {warning}" for warning in row_warnings)
+            if row is not None:
+                rows.append(row)
             continue
         start = spend_start(account_entries, account.provider, today)
         spend_records = None

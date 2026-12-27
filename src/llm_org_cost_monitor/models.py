@@ -6,6 +6,8 @@ from decimal import Decimal
 from typing import Any, Literal
 
 ProviderName = Literal["openai", "anthropic"]
+# Gemini has no balance or cost API; its balance is recorded by hand from a statement.
+LedgerProvider = Literal["openai", "anthropic", "gemini"]
 BalanceOnlyProvider = Literal["openrouter", "xai"]  # report their balance, but are not cost providers
 GroupBy = Literal[
     "provider",
@@ -73,7 +75,7 @@ class SummaryRow:
 class BalanceRow:
     """A balance. The ledger fields are None when the provider reports the balance itself."""
 
-    provider: ProviderName | BalanceOnlyProvider
+    provider: LedgerProvider | BalanceOnlyProvider
     label: str
     anchor_date: date | None
     anchor_amount: Decimal | None
@@ -90,7 +92,7 @@ class BalanceRow:
 
 @dataclass(frozen=True)
 class ProviderStatus:
-    provider: ProviderName | BalanceOnlyProvider
+    provider: LedgerProvider | BalanceOnlyProvider
     label: str
     status: str
     metadata: str
