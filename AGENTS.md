@@ -75,8 +75,9 @@ The optional `OPENROUTER_API_KEY` adds the OpenRouter balance to `balance show`.
 - **Keep accounts separate.** `summarize()` groups by account label, and ledger entries carry
   an optional `account`. Select entries with `entries_for_account()` before calling
   `spend_start()` or `compute_balance_row()`, which filter by provider only.
-- **Gemini is ledger-only.** It has no balance or spend API here, so `statement_balance_row()` dates
-  its row by the newest ledger entry, not today. Do not add it to `COST_PROVIDERS`.
+- **Gemini and Perplexity are ledger-only** (`MANUAL_PROVIDERS`). They have no balance or spend API
+  here, so `manual_balance_row()` dates the row by the newest ledger entry, not today. Do not add
+  them to `COST_PROVIDERS`.
 - **Ledger entry types are `set`, `add`, and `adjust`.** `set` is the anchor and must
   be >= 0, `add` must be > 0, `adjust` is signed and must be nonzero. Adding an entry
   type is a ledger format change: bump `LEDGER_VERSION`, extend

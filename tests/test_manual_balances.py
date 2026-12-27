@@ -67,3 +67,12 @@ def test_summary_and_doctor_do_not_include_gemini(monkeypatch):
     run("set", "gemini", "86.01", "--date", "2026-11-30")
     assert "gemini" not in runner.invoke(cli.app, ["doctor"]).output.lower()
     assert runner.invoke(cli.app, ["summary", "--provider", "gemini"]).exit_code == 2
+
+
+def test_invoices_and_spending_without_a_known_balance():
+    run("set", "perplexity", "0", "--date", "2026-01-01")
+    run("add", "perplexity", "50", "--date", "2026-05-06")
+    run("add", "perplexity", "150", "--date", "2026-07-06")
+    run("adjust", "--date", "2026-12-26", "--", "perplexity", "-147.26")
+    run("set", "gemini", "86.01", "--date", "2026-11-30")
+    assert balances() == [("Gemini", 86.01, "2026-11-30"), ("Perplexity", 52.74, "2026-12-26")]

@@ -6,8 +6,9 @@ from decimal import Decimal
 from typing import Any, Literal
 
 ProviderName = Literal["openai", "anthropic"]
-# Gemini has no balance or cost API; its balance is recorded by hand from a statement.
-LedgerProvider = Literal["openai", "anthropic", "gemini"]
+LedgerProvider = Literal["openai", "anthropic", "gemini", "perplexity"]
+# These have no balance or cost API that we can use; their balance is recorded by hand.
+MANUAL_PROVIDERS: tuple[LedgerProvider, ...] = ("gemini", "perplexity")
 BalanceOnlyProvider = Literal["openrouter", "xai"]  # report their balance, but are not cost providers
 GroupBy = Literal[
     "provider",

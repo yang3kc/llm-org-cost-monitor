@@ -11,7 +11,12 @@ from .models import LedgerProvider, ProviderName
 DEFAULT_LEDGER_PATH = Path.home() / ".config" / "llm-org-cost-monitor" / "ledger.json"
 
 COST_PROVIDERS: tuple[ProviderName, ...] = ("openai", "anthropic")
-PROVIDER_TITLES: dict[LedgerProvider, str] = {"openai": "OpenAI", "anthropic": "Anthropic", "gemini": "Gemini"}
+PROVIDER_TITLES: dict[LedgerProvider, str] = {
+    "openai": "OpenAI",
+    "anthropic": "Anthropic",
+    "gemini": "Gemini",
+    "perplexity": "Perplexity",
+}
 
 
 @dataclass(frozen=True)

@@ -11,7 +11,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal
 
-from .models import BalanceRow, CostRecord, LedgerProvider
+from .models import MANUAL_PROVIDERS, BalanceRow, CostRecord, LedgerProvider
 
 LEDGER_VERSION = 3
 SUPPORTED_LEDGER_VERSIONS = (1, 2, 3)
@@ -223,7 +223,7 @@ def compute_balance_row(
     return row, warnings
 
 
-def statement_balance_row(
+def manual_balance_row(
     provider: LedgerProvider, label: str, entries: list[LedgerEntry]
 ) -> tuple[BalanceRow | None, list[str]]:
     """Balance of a provider without a spend API. It is dated by the newest entry, not today,
@@ -316,7 +316,7 @@ def _parse_entry(path: Path, index: int, item: Any) -> LedgerEntry:
     if not isinstance(item, dict):
         fail("must be a JSON object")
     provider = item.get("provider")
-    if provider not in ("openai", "anthropic", "gemini"):
+    if provider not in ("openai", "anthropic", *MANUAL_PROVIDERS):
         fail(f"invalid provider {provider!r}")
     entry_type = item.get("type")
     if entry_type not in ("set", "add", "adjust"):
