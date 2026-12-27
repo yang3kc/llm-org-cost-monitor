@@ -24,7 +24,7 @@ src/llm_org_cost_monitor/
                  compute_balance_row() estimate math, ledger format versioning
   models.py      CostRecord / SummaryRow / BalanceRow / ProviderStatus, GroupBy, summarize(), JSON serialization
   output.py      Rich table, JSON, and CSV renderers (cost summaries + balance rows)
-  providers.py   OpenAICostClient + AnthropicCostClient + OpenRouterClient (httpx), pagination, name mapping, errors
+  providers.py   OpenAICostClient + AnthropicCostClient + OpenRouterClient + XAIClient (httpx), pagination, name mapping, errors
 tests/           pytest suite, one file per module
 ```
 
@@ -45,6 +45,7 @@ Configuration is via environment variables (or a local `.env`):
 A suffix adds an organization: `ANTHROPIC_ADMIN_KEY_EDU` and the optional
 `ANTHROPIC_ACCOUNT_LABEL_EDU` define the account `edu`. `config.py` finds these variables.
 The optional `OPENROUTER_API_KEY` adds the OpenRouter balance to `balance show`.
+`XAI_MANAGEMENT_KEY` and `XAI_TEAM_ID` together add the xAI balance.
 `LLM_ORG_COST_LEDGER` optionally overrides the balance ledger location
 (default `~/.config/llm-org-cost-monitor/ledger.json`).
 
@@ -101,6 +102,10 @@ The optional `OPENROUTER_API_KEY` adds the OpenRouter balance to `balance show`.
   workspace names and one per 31 days of costs, so do not repeat live runs in parallel.
 - OpenRouter: `GET /api/v1/credits` gives `total_credits` and `total_usage`. It is used only
   for `balance show` and `doctor`; it is not a cost provider and has no ledger entries.
+- xAI: `https://management-api.x.ai/v1/billing/teams/{team_id}`, for the balance only. Amounts are
+  US cents; purchases are negative. `prepaid/balance` excludes spending until xAI posts the month as
+  a `SPEND` change (2026-12-10 for November), so `XAIClient.fetch_balance` subtracts unposted months.
+  Months without usage have no `SPEND` change. Never call the write endpoints (`top-up`, API keys).
 
 ## Release
 

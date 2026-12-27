@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Literal
@@ -8,7 +9,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from .config import Account, load_account, load_settings
+from .config import Account, Settings, load_account, load_settings
 from .dates import DateRange, parse_cli_range, range_for_period, range_since
 from .ledger import (
     ACCOUNT_NAME_PATTERN,
@@ -20,9 +21,16 @@ from .ledger import (
     load_entries,
     spend_start,
 )
-from .models import BalanceRow, GroupBy, ProviderStatus, summarize
+from .models import BalanceOnlyProvider, BalanceRow, GroupBy, ProviderStatus, summarize
 from .output import print_balance_csv, print_balance_json, print_balance_table, print_csv, print_json, print_table
-from .providers import AnthropicCostClient, MissingKeyError, OpenAICostClient, OpenRouterClient, ProviderAPIError
+from .providers import (
+    AnthropicCostClient,
+    MissingKeyError,
+    OpenAICostClient,
+    OpenRouterClient,
+    ProviderAPIError,
+    XAIClient,
+)
 
 app = typer.Typer(help="Check OpenAI and Anthropic organization costs.")
 balance_app = typer.Typer(help="Track prepaid credit balances with a local ledger.")
@@ -33,7 +41,7 @@ OutputFormat = Literal["table", "json", "csv"]
 PeriodOption = Literal["mtd", "last-7d", "last-30d"]
 ProviderOption = Literal["all", "openai", "anthropic"]
 LedgerProvider = Literal["openai", "anthropic"]
-BalanceProviderOption = Literal["all", "openai", "anthropic", "openrouter"]
+BalanceProviderOption = Literal["all", "openai", "anthropic", "openrouter", "xai"]
 AccountOption = Annotated[
     str | None,
     typer.Option(
@@ -110,15 +118,16 @@ def doctor() -> None:
         (account.provider, account.label, account.admin_key, lambda account=account: _build_client(account))
         for account in settings.accounts
     ]
-    if settings.openrouter_api_key:  # optional, so a missing key is not reported
-        key, label = settings.openrouter_api_key, settings.openrouter_label
-        checks.append(("openrouter", label, key, lambda: OpenRouterClient(key, label)))
+    # These are optional, so a missing key is not reported.
+    checks.extend(check for check in _balance_only_providers(settings) if check[2])
     for provider, label, admin_key, build_client in checks:
         if not admin_key:
             statuses.append(ProviderStatus(provider=provider, label=label, status="missing-key", metadata="not configured"))
             continue
         try:
             statuses.append(build_client().doctor())
+        except MissingKeyError as exc:
+            statuses.append(ProviderStatus(provider=provider, label=label, status="missing-key", metadata=str(exc)))
         except ProviderAPIError as exc:
             status = "auth-failed" if exc.status_code in {401, 403} else "error"
             statuses.append(ProviderStatus(provider=provider, label=label, status=status, metadata=exc.message))
@@ -238,7 +247,7 @@ def balance_show(
     provider: Annotated[BalanceProviderOption, typer.Option(help="Provider to include.")] = "all",
     format: Annotated[OutputFormat, typer.Option(help="Output format.")] = "table",
 ) -> None:
-    """Show prepaid balances: estimated from the ledger and spend, or reported by OpenRouter."""
+    """Show prepaid balances: estimated from the ledger and spend, or reported by OpenRouter and xAI."""
     settings = load_settings()
     try:
         entries = load_entries(settings.ledger_path)
@@ -280,13 +289,15 @@ def balance_show(
         if row is not None:
             rows.append(row)
 
-    if provider == "openrouter" or (provider == "all" and settings.openrouter_api_key):
+    for name, label, key, build_client in _balance_only_providers(settings):
+        if provider != name and not (provider == "all" and key):
+            continue
         try:
-            rows.append(OpenRouterClient(settings.openrouter_api_key, settings.openrouter_label).fetch_balance(today))
+            rows.append(build_client().fetch_balance(today))
         except MissingKeyError as exc:
             warnings.append(str(exc))
         except ProviderAPIError as exc:
-            failures.append(f"{settings.openrouter_label}: {exc}")
+            failures.append(f"{label}: {exc}")
 
     for warning in warnings:
         err_console.print(f"Warning: {warning}")
@@ -307,6 +318,18 @@ def balance_show(
         print_balance_csv(rows)
     else:
         raise typer.BadParameter(f"Unsupported format: {format}")
+
+
+def _balance_only_providers(
+    settings: Settings,
+) -> list[tuple[BalanceOnlyProvider, str, str | None, Callable[[], OpenRouterClient | XAIClient]]]:
+    """Name, label, key, and client builder of the providers that report their own balance."""
+    openrouter_key, openrouter_label = settings.openrouter_api_key, settings.openrouter_label
+    xai_key, xai_label = settings.xai_management_key, settings.xai_label
+    return [
+        ("openrouter", openrouter_label, openrouter_key, lambda: OpenRouterClient(openrouter_key, openrouter_label)),
+        ("xai", xai_label, xai_key, lambda: XAIClient(xai_key, settings.xai_team_id, xai_label)),
+    ]
 
 
 def _build_client(account: Account) -> OpenAICostClient | AnthropicCostClient:

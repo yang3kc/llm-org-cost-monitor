@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import httpx
 
 from .dates import DateRange
-from .models import BalanceRow, CostRecord, ProviderStatus
+from .models import BalanceOnlyProvider, BalanceRow, CostRecord, ProviderStatus
 
 USER_AGENT = "llm-org-cost-monitor/0.2.0"
 
@@ -246,30 +246,133 @@ class OpenRouterClient:
         self._headers = {"Authorization": f"Bearer {api_key}", "User-Agent": USER_AGENT}
 
     def fetch_balance(self, today: date) -> BalanceRow:
-        try:
-            response = self._client.get(f"{self.base_url}/credits", headers=self._headers)
-        except httpx.HTTPError as exc:
-            # Balances of the other providers must still be shown.
-            raise ProviderAPIError("openrouter", 599, f"request failed: {type(exc).__name__}") from exc
-        data = _checked_json("openrouter", response).get("data")
+        data = _request_json("openrouter", self._client, "GET", f"{self.base_url}/credits", self._headers).get("data")
         if not isinstance(data, dict) or data.get("total_credits") is None or data.get("total_usage") is None:
             raise ProviderAPIError("openrouter", 422, "response has no credit totals")
-        return BalanceRow(
-            provider="openrouter",
-            label=self.label,
-            anchor_date=None,
-            anchor_amount=None,
-            purchases_since=None,
-            adjustments_since=None,
-            spend_since=None,
-            estimated_balance=_decimal_from_value(data["total_credits"]) - _decimal_from_value(data["total_usage"]),
-            currency="USD",
-            as_of=today,
-        )
+        balance = _decimal_from_value(data["total_credits"]) - _decimal_from_value(data["total_usage"])
+        return _reported_balance("openrouter", self.label, balance, today)
 
     def doctor(self) -> ProviderStatus:
         self.fetch_balance(_utc_today())
         return ProviderStatus(provider="openrouter", label=self.label, status="ok", metadata="balance readable")
+
+
+class XAIClient:
+    """Reads the prepaid balance of one xAI team. xAI reports it, so it needs no ledger."""
+
+    base_url = "https://management-api.x.ai/v1/billing/teams"
+
+    def __init__(
+        self, management_key: str | None, team_id: str | None, label: str = "xAI", client: httpx.Client | None = None
+    ):
+        if not management_key:
+            raise MissingKeyError("XAI_MANAGEMENT_KEY is not set")
+        if not team_id:
+            raise MissingKeyError("XAI_TEAM_ID is not set")
+        self.label = label
+        self._team_url = f"{self.base_url}/{team_id}"
+        self._client = client or httpx.Client(timeout=30)
+        self._headers = {"Authorization": f"Bearer {management_key}", "User-Agent": USER_AGENT}
+
+    def fetch_balance(self, today: date) -> BalanceRow:
+        """Return the posted balance minus the spending that xAI has not posted yet.
+
+        xAI posts the spending of a month as one entry, about 10 days into the next month.
+        Until then the posted balance is too high. The invoice preview has the spending of
+        one billing month; the usage endpoint covers the other month around a month change.
+        """
+        posted = self._request("GET", "/prepaid/balance")
+        # Amounts are US cents. Purchases are negative and spending is positive.
+        balance = -_xai_cents(posted.get("total"))
+        posted_months = {
+            (change.get("spendBpKeyYear"), change.get("spendBpKeyMonth"))
+            for change in posted.get("changes") or []
+            if change.get("changeOrigin") == "SPEND"
+        }
+        preview = self._request("GET", "/postpaid/invoice/preview")
+        cycle = preview.get("billingCycle") or {}
+
+        this_month = today.replace(day=1)
+        last_month = (this_month - timedelta(days=1)).replace(day=1)
+        for month in (last_month, this_month):
+            if (month.year, month.month) in posted_months:
+                continue
+            if (month.year, month.month) == (cycle.get("year"), cycle.get("month")):
+                balance += _xai_cents((preview.get("coreInvoice") or {}).get("prepaidCreditsUsed"))
+            else:
+                balance -= self._usage(month)
+        # Spending above the prepaid credits is invoiced, so the balance cannot go below zero.
+        return _reported_balance("xai", self.label, max(balance, Decimal("0")), today)
+
+    def doctor(self) -> ProviderStatus:
+        self.fetch_balance(_utc_today())
+        return ProviderStatus(provider="xai", label=self.label, status="ok", metadata="balance readable")
+
+    def _usage(self, month: date) -> Decimal:
+        next_month = (month + timedelta(days=31)).replace(day=1)
+        request = {
+            "timeRange": {
+                "startTime": f"{month.isoformat()} 00:00:00",
+                "endTime": f"{next_month.isoformat()} 00:00:00",
+                "timezone": "Etc/GMT",
+            },
+            "timeUnit": "TIME_UNIT_NONE",
+            "values": [{"name": "usd", "aggregation": "AGGREGATION_SUM"}],
+            "groupBy": [],
+            "filters": [],
+        }
+        series = self._request("POST", "/usage", {"analyticsRequest": request}).get("timeSeries")
+        if not isinstance(series, list):
+            raise ProviderAPIError("xai", 422, "response has no usage data")
+        return sum(
+            (
+                _decimal_from_value(value)
+                for group in series
+                for point in group.get("dataPoints") or []
+                for value in point.get("values") or []
+            ),
+            Decimal("0"),
+        )
+
+    def _request(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        return _request_json("xai", self._client, method, self._team_url + path, self._headers, body)
+
+
+def _xai_cents(amount: Any) -> Decimal:
+    if not isinstance(amount, dict) or amount.get("val") is None:
+        raise ProviderAPIError("xai", 422, "response has no balance amount")
+    return _decimal_from_value(amount["val"]) / Decimal("100")
+
+
+def _reported_balance(provider: BalanceOnlyProvider, label: str, balance: Decimal, today: date) -> BalanceRow:
+    return BalanceRow(
+        provider=provider,
+        label=label,
+        anchor_date=None,
+        anchor_amount=None,
+        purchases_since=None,
+        adjustments_since=None,
+        spend_since=None,
+        estimated_balance=balance,
+        currency="USD",
+        as_of=today,
+    )
+
+
+def _request_json(
+    provider: BalanceOnlyProvider,
+    client: httpx.Client,
+    method: str,
+    url: str,
+    headers: dict[str, str],
+    body: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    try:
+        response = client.request(method, url, headers=headers, json=body)
+    except httpx.HTTPError as exc:
+        # Balances of the other providers must still be shown.
+        raise ProviderAPIError(provider, 599, f"request failed: {type(exc).__name__}") from exc
+    return _checked_json(provider, response)
 
 
 def _checked_json(provider: str, response: httpx.Response) -> dict[str, Any]:

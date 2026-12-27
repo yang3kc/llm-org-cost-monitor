@@ -1,6 +1,6 @@
 # llm-org-cost-monitor
 
-Local Python 3.12 CLI for checking organization-level costs across OpenAI and Anthropic organizations. It supports more than one organization per provider. It can also show the balance of an OpenRouter account.
+Local Python 3.12 CLI for checking organization-level costs across OpenAI and Anthropic organizations. It supports more than one organization per provider. It can also show the balance of an OpenRouter account and an xAI team.
 
 The primary installed command is `llm-org-cost-monitor`. The shorter `llm-org-cost` command is also provided as a compatibility alias. The project name includes `org` because it reads provider organization cost reports rather than estimating individual request or model costs.
 
@@ -126,6 +126,15 @@ OpenRouter reports its balance through its API, so it needs no ledger. Set `OPEN
 - The ledger columns of this row are empty (`null` in JSON).
 - Credit grants that OpenRouter reports separately are not included.
 - Only the balance is supported. `summary` does not include OpenRouter spending.
+
+### xAI
+
+xAI also reports its prepaid balance, so it needs no ledger. Set `XAI_MANAGEMENT_KEY` and `XAI_TEAM_ID`, and `balance show` adds a row. `XAI_ACCOUNT_LABEL` is optional.
+
+- The key must be a management key from the xAI console, not a normal API key. A management key can also manage API keys and buy credits, so give it the smallest permissions that work.
+- xAI posts the spending of a month about 10 days into the next month. The CLI subtracts the spending that is not posted yet: `prepaidCreditsUsed` of the invoice preview for its billing month, and the usage report for the other month around a month change. The usage report can differ from the invoice by a small amount.
+- The balance is never below zero, because xAI invoices spending above the prepaid credits.
+- Only the balance is supported. `summary` does not include xAI spending.
 
 ### OpenAI and Anthropic
 

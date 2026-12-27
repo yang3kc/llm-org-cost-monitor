@@ -33,6 +33,9 @@ class Settings:
     ledger_path: Path
     openrouter_api_key: str | None = field(default=None, repr=False)
     openrouter_label: str = "OpenRouter"
+    xai_management_key: str | None = field(default=None, repr=False)
+    xai_team_id: str | None = None
+    xai_label: str = "xAI"
 
 
 def load_settings() -> Settings:
@@ -49,6 +52,9 @@ def load_settings() -> Settings:
         ledger_path=Path(ledger_override).expanduser() if ledger_override else DEFAULT_LEDGER_PATH,
         openrouter_api_key=os.getenv("OPENROUTER_API_KEY"),
         openrouter_label=os.getenv("OPENROUTER_ACCOUNT_LABEL") or "OpenRouter",
+        xai_management_key=os.getenv("XAI_MANAGEMENT_KEY"),
+        xai_team_id=os.getenv("XAI_TEAM_ID"),
+        xai_label=os.getenv("XAI_ACCOUNT_LABEL") or "xAI",
     )
 
 

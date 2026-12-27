@@ -11,5 +11,7 @@ def no_extra_accounts(monkeypatch):
             ("OPENAI_ADMIN_KEY_", "ANTHROPIC_ADMIN_KEY_", "OPENAI_ACCOUNT_LABEL_", "ANTHROPIC_ACCOUNT_LABEL_")
         ):
             monkeypatch.delenv(key)
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    monkeypatch.delenv("OPENROUTER_ACCOUNT_LABEL", raising=False)
+    for key in (
+        "OPENROUTER_API_KEY", "OPENROUTER_ACCOUNT_LABEL", "XAI_MANAGEMENT_KEY", "XAI_TEAM_ID", "XAI_ACCOUNT_LABEL"
+    ):
+        monkeypatch.delenv(key, raising=False)
